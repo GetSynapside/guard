@@ -7,7 +7,7 @@
   <div role="alert" class="alert alert-warning alert-soft flex-col items-start gap-2">
     <div class="font-semibold">New Agent API Key for <%= @created_agent_name %> (shown once):</div>
     <code class="font-mono text-xs bg-base-100 px-3 py-2 rounded-box border border-base-300 w-full break-all"><%= @created_api_key %></code>
-    <div class="text-xs text-base-content/70">Paste into your Coolify Traefik Dynamic Configuration under <code>plugin.synapsideguard.apiKey</code>.</div>
+    <div class="text-xs text-base-content/70">Pre-filled in the Coolify YAML generator below under <code>plugin.synapsideguard.apiKey</code>.</div>
   </div>
 <% end %>
 
@@ -68,19 +68,100 @@
   </div>
 </div>
 
-<div class="card bg-base-100 border border-base-300 shadow-sm">
-  <div class="card-body">
-    <h2 class="card-title text-base">Coolify Traefik v3 Quick Setup</h2>
-    <pre class="bg-base-200 p-4 rounded-box text-xs font-mono overflow-x-auto"><code>http:
-  middlewares:
-    synapsideguard:
-      plugin:
-        synapsideguard:
-          backendURL: "https://guard.yourdomain.com"
-          apiKey: "tg_live_xxxxxxxxxxxxxxxx"
-          agentID: "coolify-prod-br-01"
-          syncInterval: "5s"
-          flushInterval: "5s"
-          failOpen: true</code></pre>
+<% default_agent_id = @created_agent_name.presence || @agents.first&.dig("name").presence || "coolify-prod-01" %>
+<div class="card bg-base-100 border border-base-300 shadow-sm" data-controller="coolify-config">
+  <div class="card-body space-y-4">
+    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+      <div>
+        <h2 class="card-title text-base">Coolify Proxy YAML Generator</h2>
+        <p class="text-xs text-base-content/60">Paste the generated snippet into <code>/data/coolify/proxy/dynamic/guard.yml</code> on your Coolify server.</p>
+      </div>
+      <div class="flex items-center gap-2">
+        <span role="status" class="text-xs text-success" data-coolify-config-target="copyStatus"></span>
+        <button type="button"
+                class="btn btn-sm btn-outline min-w-6 min-h-6"
+                data-coolify-config-target="copyButton"
+                data-action="click->coolify-config#copy">
+          Copy YAML
+        </button>
+      </div>
+    </div>
+
+    <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+      <div>
+        <label class="label text-xs">Backend URL</label>
+        <input type="text"
+               value="<%= ENV.fetch("GUARD_PUBLIC_BACKEND_URL", "https://guard.yourdomain.com") %>"
+               class="input input-sm w-full font-mono"
+               data-coolify-config-target="backendUrl"
+               data-action="input->coolify-config#render" />
+      </div>
+      <div>
+        <label class="label text-xs">Agent ID</label>
+        <input type="text"
+               value="<%= default_agent_id %>"
+               class="input input-sm w-full font-mono"
+               data-coolify-config-target="agentId"
+               data-action="input->coolify-config#render" />
+      </div>
+      <div>
+        <label class="label text-xs">Agent API Key</label>
+        <input type="text"
+               value="<%= @created_api_key.presence || "tg_live_xxxxxxxxxxxxxxxx" %>"
+               autocomplete="off"
+               class="input input-sm w-full font-mono"
+               data-coolify-config-target="apiKey"
+               data-action="input->coolify-config#render" />
+      </div>
+
+      <div>
+        <label class="label text-xs">Trusted Header</label>
+        <select class="select select-sm w-full"
+                data-coolify-config-target="trustedHeader"
+                data-action="change->coolify-config#render">
+          <option value="CF-Connecting-IP">CF-Connecting-IP (Cloudflare)</option>
+          <option value="X-Forwarded-For">X-Forwarded-For (Reverse Proxy)</option>
+          <option value="X-Real-IP">X-Real-IP</option>
+        </select>
+      </div>
+      <div>
+        <label class="label text-xs">Trusted Proxy IPs Preset</label>
+        <select class="select select-sm w-full"
+                data-coolify-config-target="trustedPreset"
+                data-action="change->coolify-config#render">
+          <option value="coolify">Coolify / Docker Private (RFC1918 + Loopback)</option>
+          <option value="cloudflare">Coolify + Cloudflare IPv4 Ranges</option>
+        </select>
+      </div>
+      <div>
+        <label class="label text-xs">Burst Exclude Prefixes</label>
+        <input type="text"
+               value="/assets/, /_next/static/, /favicon.ico"
+               class="input input-sm w-full font-mono"
+               data-coolify-config-target="excludePaths"
+               data-action="input->coolify-config#render" />
+      </div>
+
+      <div>
+        <label class="label text-xs">Sync Interval</label>
+        <input type="text" value="5s" class="input input-sm w-full font-mono" data-coolify-config-target="syncInterval" data-action="input->coolify-config#render" />
+      </div>
+      <div>
+        <label class="label text-xs">Flush Interval</label>
+        <input type="text" value="5s" class="input input-sm w-full font-mono" data-coolify-config-target="flushInterval" data-action="input->coolify-config#render" />
+      </div>
+      <div class="grid grid-cols-2 gap-2">
+        <div>
+          <label class="label text-xs">Burst Limit</label>
+          <input type="number" value="200" min="0" class="input input-sm w-full" data-coolify-config-target="burstLimit" data-action="input->coolify-config#render" />
+        </div>
+        <div>
+          <label class="label text-xs">Burst Window</label>
+          <input type="text" value="5s" class="input input-sm w-full font-mono" data-coolify-config-target="burstWindow" data-action="input->coolify-config#render" />
+        </div>
+      </div>
+    </div>
+
+    <pre class="bg-base-200 p-4 rounded-box text-xs font-mono overflow-x-auto"><code id="coolify-yaml-output" data-coolify-config-target="output"></code></pre>
   </div>
 </div>

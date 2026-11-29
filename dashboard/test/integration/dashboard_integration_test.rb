@@ -48,4 +48,17 @@ class DashboardIntegrationTest < ActionDispatch::IntegrationTest
     assert_response :success
     assert_match "Create Scoped Route Rule", response.body
   end
+
+  test "renders alerts and coolify yaml generator pages when authenticated" do
+    post session_path, params: { email_address: @user.email_address, password: "StrongTestPassword!123" }
+
+    get alerts_path
+    assert_response :success
+    assert_match "Real-Time Alerts", response.body
+
+    get agents_path
+    assert_response :success
+    assert_match "Coolify Proxy YAML Generator", response.body
+    assert_match "/data/coolify/proxy/dynamic/guard.yml", response.body
+  end
 end

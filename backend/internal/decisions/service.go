@@ -23,14 +23,25 @@ type Repository interface {
 	UnbanDecision(ctx context.Context, tenantID string, decisionID int64) error
 }
 
+// BanNotifier receives non-blocking notifications when bans are persisted.
+type BanNotifier interface {
+	NotifyDecision(tenantID string, item *protocol.DecisionItem)
+}
+
 // Service enforces the mandatory Allowlist barrier before persisting any ban.
 type Service struct {
-	repo   Repository
-	logger *slog.Logger
+	repo     Repository
+	logger   *slog.Logger
+	notifier BanNotifier
 }
 
 func NewService(repo Repository, logger *slog.Logger) *Service {
 	return &Service{repo: repo, logger: logger}
+}
+
+// SetNotifier attaches an asynchronous ban notifier (e.g. Discord/Telegram/Slack/Webhook alerts).
+func (s *Service) SetNotifier(n BanNotifier) {
+	s.notifier = n
 }
 
 // UpsertBan normalizes the target, enforces the allowlist barrier, and persists the ban.
@@ -64,7 +75,11 @@ func (s *Service) UpsertBan(ctx context.Context, tenantID, targetType, rawTarget
 		expiresAt = &t
 	}
 
-	return s.repo.UpsertTenantBan(ctx, tenantID, targetType, canonical, cidr, statusCode, reason, dryRun, expiresAt)
+	item, err := s.repo.UpsertTenantBan(ctx, tenantID, targetType, canonical, cidr, statusCode, reason, dryRun, expiresAt)
+	if err == nil && s.notifier != nil {
+		s.notifier.NotifyDecision(tenantID, item)
+	}
+	return item, err
 }
 
 // UpsertGlobalBan normalizes the target, enforces the system allowlist barrier, and persists a global ban.
