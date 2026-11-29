@@ -90,18 +90,32 @@ func (e *Engine) AnalyzeBatch(ctx context.Context, tenantID string, batch protoc
 		if ev.IP == "" {
 			continue
 		}
+		count := ev.Count
+		if count <= 0 {
+			count = 1
+		}
 		if ev.RuleHint == "bad_url_probe" {
 			if r, ok := rules["bad_url_probe"]; ok && r.Enabled {
+				if r.Threshold <= 1 || count >= r.Threshold {
+					e.trigger(ctx, tenantID, ev.IP, r)
+				} else {
+					snap := e.store.Record(tenantID, ev.IP, ev.Path, ev.Status, count, false, 60*time.Second, now)
+					if snap.TotalReqs >= r.Threshold {
+						e.trigger(ctx, tenantID, ev.IP, r)
+					}
+				}
+			}
+			continue
+		}
+		if ev.RuleHint == "local_circuit_breaker" {
+			snap := e.store.Record(tenantID, ev.IP, ev.Path, ev.Status, count, false, 60*time.Second, now)
+			if r, ok := rules["high_rate_ip"]; ok && r.Enabled && snap.TotalReqs >= r.Threshold {
 				e.trigger(ctx, tenantID, ev.IP, r)
 			}
 			continue
 		}
 		if ev.Blocked {
 			continue
-		}
-		count := ev.Count
-		if count <= 0 {
-			count = 1
 		}
 
 		// 1. Bad User-Agent signature (immediate match)

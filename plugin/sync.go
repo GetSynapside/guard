@@ -16,13 +16,14 @@ const (
 )
 
 type syncWorker struct {
-	backendURL   string
-	apiKey       string
-	agentID      string
-	syncInterval time.Duration
-	client       *http.Client
-	cache        *DecisionCache
-	cursor       int64
+	backendURL    string
+	apiKey        string
+	agentID       string
+	syncInterval  time.Duration
+	client        *http.Client
+	cache         *DecisionCache
+	cursor        int64
+	allowlistHash string
 }
 
 func newSyncWorker(backendURL, apiKey, agentID string, syncInterval time.Duration, client *http.Client, cache *DecisionCache) *syncWorker {
@@ -67,6 +68,9 @@ func (s *syncWorker) syncOnce(ctx context.Context) error {
 	for page := 0; page < 20; page++ {
 		reqCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 		url := fmt.Sprintf("%s/v1/decisions?since=%d&limit=2000", s.backendURL, s.cursor)
+		if s.allowlistHash != "" {
+			url += "&allowlist_hash=" + s.allowlistHash
+		}
 
 		req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, url, nil)
 		if err != nil {
@@ -101,6 +105,9 @@ func (s *syncWorker) syncOnce(ctx context.Context) error {
 		nowUnix := time.Now().Unix()
 		if payload.Reset || len(payload.Changes) > 0 || payload.Allowlist != nil {
 			s.cache.ApplySync(payload.Changes, payload.Allowlist, payload.Reset, nowUnix)
+		}
+		if payload.AllowlistHash != "" {
+			s.allowlistHash = payload.AllowlistHash
 		}
 		if payload.NextCursor >= s.cursor || payload.Reset {
 			s.cursor = payload.NextCursor

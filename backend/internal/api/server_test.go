@@ -23,8 +23,8 @@ type stubStore struct{}
 
 func (stubStore) Ping(context.Context) error                                              { return nil }
 func (stubStore) TouchAgent(context.Context, string, int64)                               {}
-func (stubStore) GetDecisionDelta(context.Context, string, bool, int64, int) (*protocol.DecisionsResponse, error) {
-	return &protocol.DecisionsResponse{NextCursor: 1, Reset: true, ServerTime: time.Now().Unix(), Changes: []protocol.DecisionChange{}}, nil
+func (stubStore) GetDecisionDelta(_ context.Context, _ string, _ bool, since int64, _ int) (*protocol.DecisionsResponse, error) {
+	return &protocol.DecisionsResponse{NextCursor: 1, Reset: since == 0, ServerTime: time.Now().Unix(), Changes: []protocol.DecisionChange{}}, nil
 }
 func (stubStore) GetOverview(context.Context, string) (*protocol.OverviewStats, error) {
 	return &protocol.OverviewStats{ActiveBans: 2, TotalRequests: 100}, nil
@@ -129,7 +129,7 @@ func TestAPIAuthGzipBombAndAdmin(t *testing.T) {
 		t.Fatalf("expected 409 for allowlisted IP, got %d", recBan.Code)
 	}
 
-	// 5. GET /v1/decisions includes allowlist entries for plugin RAM sync
+	// 5. GET /v1/decisions includes allowlist entries + hash on initial sync
 	reqSync := httptest.NewRequest(http.MethodGet, "/v1/decisions?since=0&limit=100", nil)
 	reqSync.Header.Set("Authorization", "Bearer "+agentKey)
 	recSync := httptest.NewRecorder()
@@ -141,7 +141,26 @@ func TestAPIAuthGzipBombAndAdmin(t *testing.T) {
 	if err := json.NewDecoder(recSync.Body).Decode(&syncResp); err != nil {
 		t.Fatalf("decode /v1/decisions: %v", err)
 	}
-	if len(syncResp.Allowlist) != 2 {
-		t.Fatalf("expected 2 allowlist entries in /v1/decisions, got %d", len(syncResp.Allowlist))
+	if len(syncResp.Allowlist) != 2 || syncResp.AllowlistHash == "" {
+		t.Fatalf("expected 2 allowlist entries and non-empty hash, got len=%d hash=%q", len(syncResp.Allowlist), syncResp.AllowlistHash)
+	}
+
+	// 6. Subsequent GET /v1/decisions with matching allowlist_hash omits allowlist payload
+	reqSync2 := httptest.NewRequest(http.MethodGet, "/v1/decisions?since=1&limit=100&allowlist_hash="+syncResp.AllowlistHash, nil)
+	reqSync2.Header.Set("Authorization", "Bearer "+agentKey)
+	recSync2 := httptest.NewRecorder()
+	handler.ServeHTTP(recSync2, reqSync2)
+	if recSync2.Code != http.StatusOK {
+		t.Fatalf("expected 200 on second /v1/decisions, got %d", recSync2.Code)
+	}
+	var syncResp2 protocol.DecisionsResponse
+	if err := json.NewDecoder(recSync2.Body).Decode(&syncResp2); err != nil {
+		t.Fatalf("decode second /v1/decisions: %v", err)
+	}
+	if syncResp2.Allowlist != nil {
+		t.Fatalf("expected nil allowlist when hash matches, got %+v", syncResp2.Allowlist)
+	}
+	if syncResp2.AllowlistHash != syncResp.AllowlistHash {
+		t.Fatalf("expected matching allowlist_hash %q, got %q", syncResp.AllowlistHash, syncResp2.AllowlistHash)
 	}
 }

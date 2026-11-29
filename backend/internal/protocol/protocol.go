@@ -27,12 +27,13 @@ type AggregatedEvent struct {
 
 // DecisionsResponse matches plugin/protocol.go for GET /v1/decisions.
 type DecisionsResponse struct {
-	NextCursor int64            `json:"next_cursor"`
-	Reset      bool             `json:"reset"`
-	HasMore    bool             `json:"has_more"`
-	ServerTime int64            `json:"server_time"`
-	Changes    []DecisionChange `json:"changes"`
-	Allowlist  []AllowlistEntry `json:"allowlist,omitempty"`
+	NextCursor    int64            `json:"next_cursor"`
+	Reset         bool             `json:"reset"`
+	HasMore       bool             `json:"has_more"`
+	ServerTime    int64            `json:"server_time"`
+	Changes       []DecisionChange `json:"changes"`
+	AllowlistHash string           `json:"allowlist_hash,omitempty"`
+	Allowlist     []AllowlistEntry `json:"allowlist"`
 }
 
 // AllowlistEntry matches plugin/protocol.go for syncing system and tenant allowlist targets.

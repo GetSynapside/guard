@@ -6,16 +6,20 @@ import (
 	"sync/atomic"
 )
 
+// systemBaselineAllowCIDRs guarantees Invariant #5 (Allowlist protection for loopback and
+// RFC1918 private networks) even during cold start or while the backend is unreachable.
+var systemBaselineAllowCIDRs = []netip.Prefix{
+	netip.MustParsePrefix("127.0.0.0/8"),
+	netip.MustParsePrefix("::1/128"),
+	netip.MustParsePrefix("10.0.0.0/8"),
+	netip.MustParsePrefix("172.16.0.0/12"),
+	netip.MustParsePrefix("192.168.0.0/16"),
+}
+
 // BlockRule represents an active block decision cached in RAM.
 type BlockRule struct {
 	StatusCode int
 	ExpiresAt  int64 // Unix seconds; 0 = permanent
-}
-
-// CIDRRule binds a network prefix to its BlockRule.
-type CIDRRule struct {
-	Prefix netip.Prefix
-	Rule   BlockRule
 }
 
 // DecisionSnapshot is an immutable point-in-time view of all active blocks and allowlist entries.
@@ -32,15 +36,26 @@ type DecisionSnapshot struct {
 }
 
 func newEmptySnapshot() *DecisionSnapshot {
-	return &DecisionSnapshot{
+	s := &DecisionSnapshot{
 		ips:          make(map[netip.Addr]BlockRule),
 		cidrs:        make(map[netip.Prefix]BlockRule),
 		cidrTrie:     newCIDRTrie(),
 		domains:      make(map[string]BlockRule),
 		allowIPs:     make(map[netip.Addr]struct{}),
-		allowCIDRs:   make(map[netip.Prefix]struct{}),
+		allowCIDRs:   make(map[netip.Prefix]struct{}, len(systemBaselineAllowCIDRs)),
 		allowTrie:    newCIDRTrie(),
 		allowDomains: make(map[string]struct{}),
+	}
+	addSystemBaselineAllowlist(s)
+	for p := range s.allowCIDRs {
+		s.allowTrie.Insert(p, BlockRule{})
+	}
+	return s
+}
+
+func addSystemBaselineAllowlist(s *DecisionSnapshot) {
+	for _, p := range systemBaselineAllowCIDRs {
+		s.allowCIDRs[p] = struct{}{}
 	}
 }
 
@@ -55,18 +70,39 @@ func NewDecisionCache() *DecisionCache {
 	return c
 }
 
-// Match checks IP, CIDR, and Host against the current snapshot without locks.
-// Allowlisted targets are never blocked. Expired rules are ignored locally even if the backend is unreachable.
-func (c *DecisionCache) Match(ip netip.Addr, host string, nowUnix int64) (BlockRule, bool) {
+// MatchOrAllowlisted performs a single atomic snapshot load and evaluates allowlist and active blocks.
+// ServeHTTP uses this so it never loads the snapshot or checks allowlist multiple times per request.
+func (c *DecisionCache) MatchOrAllowlisted(ip netip.Addr, host string, nowUnix int64) (BlockRule, bool, bool) {
 	s, ok := c.snap.Load().(*DecisionSnapshot)
 	if !ok || s == nil {
-		return BlockRule{}, false
+		return BlockRule{}, false, false
 	}
 
 	if s.isAllowlisted(ip, host) {
-		return BlockRule{}, false
+		return BlockRule{}, false, true
 	}
 
+	rule, blocked := s.matchBlocked(ip, host, nowUnix)
+	return rule, blocked, false
+}
+
+// Match checks IP, CIDR, and Host against the current snapshot without locks.
+// Allowlisted targets are never blocked. Expired rules are ignored locally even if the backend is unreachable.
+func (c *DecisionCache) Match(ip netip.Addr, host string, nowUnix int64) (BlockRule, bool) {
+	rule, blocked, _ := c.MatchOrAllowlisted(ip, host, nowUnix)
+	return rule, blocked
+}
+
+// IsAllowlisted checks whether ip or host is protected by the synced system/tenant allowlist.
+func (c *DecisionCache) IsAllowlisted(ip netip.Addr, host string) bool {
+	s, ok := c.snap.Load().(*DecisionSnapshot)
+	if !ok || s == nil {
+		return false
+	}
+	return s.isAllowlisted(ip, host)
+}
+
+func (s *DecisionSnapshot) matchBlocked(ip netip.Addr, host string, nowUnix int64) (BlockRule, bool) {
 	if ip.IsValid() {
 		ip = ip.Unmap()
 		if rule, found := s.ips[ip]; found && !isExpired(rule, nowUnix) {
@@ -91,15 +127,6 @@ func (c *DecisionCache) Match(ip netip.Addr, host string, nowUnix int64) (BlockR
 	}
 
 	return BlockRule{}, false
-}
-
-// IsAllowlisted checks whether ip or host is protected by the synced system/tenant allowlist.
-func (c *DecisionCache) IsAllowlisted(ip netip.Addr, host string) bool {
-	s, ok := c.snap.Load().(*DecisionSnapshot)
-	if !ok || s == nil {
-		return false
-	}
-	return s.isAllowlisted(ip, host)
 }
 
 func (s *DecisionSnapshot) isAllowlisted(ip netip.Addr, host string) bool {
@@ -133,20 +160,27 @@ func (c *DecisionCache) ApplyChanges(changes []DecisionChange, reset bool, nowUn
 }
 
 // ApplySync applies decision deltas and (when allowlist != nil) replaces the synced allowlist,
-// rebuilding the Radix Tries and atomically swapping the active snapshot.
+// lazily rebuilding only the tries that actually changed and atomically swapping the active snapshot.
 func (c *DecisionCache) ApplySync(changes []DecisionChange, allowlist []AllowlistEntry, reset bool, nowUnix int64) {
+	cur, _ := c.snap.Load().(*DecisionSnapshot)
+
 	var next *DecisionSnapshot
+	cidrChanged := reset
+	allowChanged := allowlist != nil
+
 	if reset {
 		next = newEmptySnapshot()
-		if allowlist == nil {
+		if allowlist == nil && cur != nil {
 			// Preserve existing allowlist on reset if backend omitted it.
-			if cur, ok := c.snap.Load().(*DecisionSnapshot); ok && cur != nil {
-				copyAllowlist(cur, next)
-			}
+			copyAllowlist(cur, next)
+			next.allowTrie = cur.allowTrie
 		}
 	} else {
-		cur, _ := c.snap.Load().(*DecisionSnapshot)
-		next = cloneSnapshot(cur, nowUnix)
+		var cidrsExpired bool
+		next, cidrsExpired = cloneSnapshot(cur, nowUnix)
+		if cidrsExpired {
+			cidrChanged = true
+		}
 	}
 
 	for _, ch := range changes {
@@ -179,8 +213,12 @@ func (c *DecisionCache) ApplySync(changes []DecisionChange, allowlist []Allowlis
 			prefix = prefix.Masked()
 			if ch.Action == "ban" && !isExpired(rule, nowUnix) {
 				next.cidrs[prefix] = rule
+				cidrChanged = true
 			} else if ch.Action == "unban" {
-				delete(next.cidrs, prefix)
+				if _, existed := next.cidrs[prefix]; existed {
+					delete(next.cidrs, prefix)
+					cidrChanged = true
+				}
 			}
 		case "domain":
 			dom := normalizeHost(ch.Target)
@@ -195,10 +233,11 @@ func (c *DecisionCache) ApplySync(changes []DecisionChange, allowlist []Allowlis
 		}
 	}
 
-	if allowlist != nil {
+	if allowChanged {
 		next.allowIPs = make(map[netip.Addr]struct{})
-		next.allowCIDRs = make(map[netip.Prefix]struct{})
+		next.allowCIDRs = make(map[netip.Prefix]struct{}, len(systemBaselineAllowCIDRs))
 		next.allowDomains = make(map[string]struct{})
+		addSystemBaselineAllowlist(next)
 		for _, entry := range allowlist {
 			switch entry.TargetType {
 			case "ip":
@@ -222,14 +261,22 @@ func (c *DecisionCache) ApplySync(changes []DecisionChange, allowlist []Allowlis
 		}
 	}
 
-	next.cidrTrie = newCIDRTrie()
-	for p, r := range next.cidrs {
-		next.cidrTrie.Insert(p, r)
+	if cidrChanged || cur == nil || cur.cidrTrie == nil {
+		next.cidrTrie = newCIDRTrie()
+		for p, r := range next.cidrs {
+			next.cidrTrie.Insert(p, r)
+		}
+	} else {
+		next.cidrTrie = cur.cidrTrie
 	}
 
-	next.allowTrie = newCIDRTrie()
-	for p := range next.allowCIDRs {
-		next.allowTrie.Insert(p, BlockRule{})
+	if allowChanged || cur == nil || cur.allowTrie == nil {
+		next.allowTrie = newCIDRTrie()
+		for p := range next.allowCIDRs {
+			next.allowTrie.Insert(p, BlockRule{})
+		}
+	} else {
+		next.allowTrie = cur.allowTrie
 	}
 
 	c.snap.Store(next)
@@ -250,11 +297,20 @@ func copyAllowlist(src, dst *DecisionSnapshot) {
 	}
 }
 
-func cloneSnapshot(src *DecisionSnapshot, nowUnix int64) *DecisionSnapshot {
-	dst := newEmptySnapshot()
-	if src == nil {
-		return dst
+func cloneSnapshot(src *DecisionSnapshot, nowUnix int64) (*DecisionSnapshot, bool) {
+	dst := &DecisionSnapshot{
+		ips:          make(map[netip.Addr]BlockRule),
+		cidrs:        make(map[netip.Prefix]BlockRule),
+		domains:      make(map[string]BlockRule),
+		allowIPs:     make(map[netip.Addr]struct{}),
+		allowCIDRs:   make(map[netip.Prefix]struct{}, len(systemBaselineAllowCIDRs)),
+		allowDomains: make(map[string]struct{}),
 	}
+	if src == nil {
+		addSystemBaselineAllowlist(dst)
+		return dst, false
+	}
+	cidrsExpired := false
 	for k, v := range src.ips {
 		if !isExpired(v, nowUnix) {
 			dst.ips[k] = v
@@ -263,6 +319,8 @@ func cloneSnapshot(src *DecisionSnapshot, nowUnix int64) *DecisionSnapshot {
 	for k, v := range src.cidrs {
 		if !isExpired(v, nowUnix) {
 			dst.cidrs[k] = v
+		} else {
+			cidrsExpired = true
 		}
 	}
 	for k, v := range src.domains {
@@ -271,7 +329,8 @@ func cloneSnapshot(src *DecisionSnapshot, nowUnix int64) *DecisionSnapshot {
 		}
 	}
 	copyAllowlist(src, dst)
-	return dst
+	addSystemBaselineAllowlist(dst)
+	return dst, cidrsExpired
 }
 
 func isExpired(rule BlockRule, nowUnix int64) bool {

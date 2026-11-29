@@ -67,6 +67,7 @@ func TestAnalyzerRulesAndAllowlistBarrier(t *testing.T) {
 	rules := []protocol.RuleItem{
 		{RuleKey: "burst_404_scanner", Enabled: true, DryRun: false, Threshold: 10, WindowSec: 60, BanDurationSec: 3600, StatusCode: 403},
 		{RuleKey: "auth_bruteforce", Enabled: true, DryRun: true, Threshold: 5, WindowSec: 60, BanDurationSec: 3600, StatusCode: 429},
+		{RuleKey: "high_rate_ip", Enabled: true, DryRun: false, Threshold: 120, WindowSec: 60, BanDurationSec: 1800, StatusCode: 429},
 		{RuleKey: "bad_user_agent", Enabled: true, DryRun: false, Threshold: 1, WindowSec: 60, BanDurationSec: 7200, StatusCode: 403},
 		{RuleKey: "bad_url_probe", Enabled: true, DryRun: false, Threshold: 1, WindowSec: 60, BanDurationSec: 7200, StatusCode: 403},
 	}
@@ -89,11 +90,13 @@ func TestAnalyzerRulesAndAllowlistBarrier(t *testing.T) {
 			{IP: "203.0.113.40", Method: "GET", Path: "/.env", UA: "curl/8.0", Status: 403, Count: 1, Blocked: true, RuleHint: "bad_url_probe"},
 			// 6. Allowlisted IP with bad_url_probe -> MUST NOT be banned
 			{IP: "127.0.0.1", Method: "GET", Path: "/.env", UA: "curl/8.0", Status: 403, Count: 1, Blocked: true, RuleHint: "bad_url_probe"},
+			// 7. Local circuit-breaker burst feeds into high_rate_ip -> consolidates ban
+			{IP: "203.0.113.50", Method: "GET", Path: "/api", UA: "curl/8.0", Status: 429, Count: 150, Blocked: true, RuleHint: "local_circuit_breaker"},
 		},
 	})
 
-	if len(repo.bans) != 4 {
-		t.Fatalf("expected 4 decisions (excluding allowlisted 127.0.0.1), got %d: %+v", len(repo.bans), repo.bans)
+	if len(repo.bans) != 5 {
+		t.Fatalf("expected 5 decisions (excluding allowlisted 127.0.0.1), got %d: %+v", len(repo.bans), repo.bans)
 	}
 	if repo.bans[0].TargetValue != "203.0.113.10" || repo.bans[0].Reason != "rule:bad_user_agent" || repo.bans[0].DryRun {
 		t.Fatalf("unexpected ban[0]: %+v", repo.bans[0])
@@ -106,5 +109,8 @@ func TestAnalyzerRulesAndAllowlistBarrier(t *testing.T) {
 	}
 	if repo.bans[3].TargetValue != "203.0.113.40" || repo.bans[3].Reason != "rule:bad_url_probe" || repo.bans[3].DryRun {
 		t.Fatalf("unexpected ban[3]: %+v", repo.bans[3])
+	}
+	if repo.bans[4].TargetValue != "203.0.113.50" || repo.bans[4].Reason != "rule:high_rate_ip" || repo.bans[4].DryRun {
+		t.Fatalf("unexpected ban[4]: %+v", repo.bans[4])
 	}
 }

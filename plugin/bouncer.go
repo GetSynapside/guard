@@ -4,31 +4,34 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strconv"
 	"time"
 )
 
 // Config holds the Traefik plugin configuration.
 type Config struct {
-	BackendURL    string   `json:"backendURL,omitempty"`
-	APIKey        string   `json:"apiKey,omitempty"`
-	AgentID       string   `json:"agentID,omitempty"`
-	SyncInterval  string   `json:"syncInterval,omitempty"`
-	FlushInterval string   `json:"flushInterval,omitempty"`
-	FailOpen      bool     `json:"failOpen,omitempty"`
+	BackendURL       string   `json:"backendURL,omitempty"`
+	APIKey           string   `json:"apiKey,omitempty"`
+	AgentID          string   `json:"agentID,omitempty"`
+	SyncInterval     string   `json:"syncInterval,omitempty"`
+	FlushInterval    string   `json:"flushInterval,omitempty"`
+	FailOpen         bool     `json:"failOpen,omitempty"`
 	TrustedHeader    string   `json:"trustedHeader,omitempty"`
 	TrustedIPs       []string `json:"trustedIPs,omitempty"`
 	DisableURLProbes bool     `json:"disableURLProbes,omitempty"`
 	LocalBurstLimit  int      `json:"localBurstLimit,omitempty"`
+	LocalBurstWindow string   `json:"localBurstWindow,omitempty"`
 }
 
 // CreateConfig returns the default plugin configuration.
 func CreateConfig() *Config {
 	return &Config{
-		SyncInterval:    "5s",
-		FlushInterval:   "5s",
-		FailOpen:        true,
-		AgentID:         "traefik-agent",
-		LocalBurstLimit: 200,
+		SyncInterval:     "5s",
+		FlushInterval:    "5s",
+		FailOpen:         true,
+		AgentID:          "traefik-agent",
+		LocalBurstLimit:  200,
+		LocalBurstWindow: "5s",
 	}
 }
 
@@ -41,6 +44,7 @@ type Bouncer struct {
 	telemetry        *telemetryWorker
 	syncer           *syncWorker
 	limiter          *localCircuitBreaker
+	retryAfter       string
 	disableURLProbes bool
 }
 
@@ -55,6 +59,11 @@ func New(ctx context.Context, next http.Handler, cfg *Config, name string) (http
 
 	syncInterval := parseDurationOrDefault(cfg.SyncInterval, 5*time.Second)
 	flushInterval := parseDurationOrDefault(cfg.FlushInterval, 5*time.Second)
+	burstWindow := parseDurationOrDefault(cfg.LocalBurstWindow, 5*time.Second)
+	burstWindowSec := int64(burstWindow.Seconds())
+	if burstWindowSec < 1 {
+		burstWindowSec = 1
+	}
 
 	extractor, err := NewIPExtractor(cfg.TrustedHeader, cfg.TrustedIPs)
 	if err != nil {
@@ -78,7 +87,7 @@ func New(ctx context.Context, next http.Handler, cfg *Config, name string) (http
 
 	tw := newTelemetryWorker(cfg.BackendURL, cfg.APIKey, agentID, flushInterval, httpClient)
 	sw := newSyncWorker(cfg.BackendURL, cfg.APIKey, agentID, syncInterval, httpClient, cache)
-	cb := newLocalCircuitBreaker(cfg.LocalBurstLimit, int64(flushInterval.Seconds()), defaultMaxBurstKeys)
+	cb := newLocalCircuitBreaker(cfg.LocalBurstLimit, burstWindowSec, defaultMaxBurstKeys)
 
 	go tw.Run(ctx)
 	go sw.Run(ctx)
@@ -91,18 +100,20 @@ func New(ctx context.Context, next http.Handler, cfg *Config, name string) (http
 		telemetry:        tw,
 		syncer:           sw,
 		limiter:          cb,
+		retryAfter:       strconv.FormatInt(burstWindowSec, 10),
 		disableURLProbes: cfg.DisableURLProbes,
 	}, nil
 }
 
-// ServeHTTP executes the lock-free hot path (<100µs, zero external I/O).
+// ServeHTTP executes the hot path (<100µs, zero external I/O).
 func (b *Bouncer) ServeHTTP(rw http.ResponseWriter, req *http.Request) {
 	start := time.Now()
 
 	ip, hasIP := b.extractor.Extract(req)
 	host := normalizeHost(req.Host)
 
-	if rule, blocked := b.cache.Match(ip, host, start.Unix()); blocked {
+	rule, blocked, allowlisted := b.cache.MatchOrAllowlisted(ip, host, start.Unix())
+	if blocked {
 		rw.Header().Set("X-Synapside-Guard", "blocked")
 		http.Error(rw, http.StatusText(rule.StatusCode), rule.StatusCode)
 
@@ -123,45 +134,47 @@ func (b *Bouncer) ServeHTTP(rw http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	if !b.disableURLProbes && !b.cache.IsAllowlisted(ip, host) && isHighConfidenceProbe(req.URL.Path, req.URL.RawQuery) {
-		rw.Header().Set("X-Synapside-Guard", "blocked")
-		http.Error(rw, http.StatusText(http.StatusForbidden), http.StatusForbidden)
+	if !allowlisted {
+		if !b.disableURLProbes && isHighConfidenceProbe(req.URL.Path, req.URL.RawPath, req.URL.RawQuery) {
+			rw.Header().Set("X-Synapside-Guard", "blocked")
+			http.Error(rw, http.StatusText(http.StatusForbidden), http.StatusForbidden)
 
-		ipStr := ""
-		if hasIP {
-			ipStr = ip.String()
+			ipStr := ""
+			if hasIP {
+				ipStr = ip.String()
+			}
+			b.telemetry.Enqueue(RawEvent{
+				IP:       ipStr,
+				Host:     host,
+				Method:   req.Method,
+				Path:     req.URL.Path,
+				UA:       req.UserAgent(),
+				Status:   http.StatusForbidden,
+				DurMs:    time.Since(start).Milliseconds(),
+				Blocked:  true,
+				RuleHint: "bad_url_probe",
+			})
+			return
 		}
-		b.telemetry.Enqueue(RawEvent{
-			IP:       ipStr,
-			Host:     host,
-			Method:   req.Method,
-			Path:     req.URL.Path,
-			UA:       req.UserAgent(),
-			Status:   http.StatusForbidden,
-			DurMs:    time.Since(start).Milliseconds(),
-			Blocked:  true,
-			RuleHint: "bad_url_probe",
-		})
-		return
-	}
 
-	if b.limiter != nil && hasIP && !b.cache.IsAllowlisted(ip, host) && b.limiter.Trip(ip, start.Unix()) {
-		rw.Header().Set("X-Synapside-Guard", "blocked")
-		rw.Header().Set("Retry-After", "5")
-		http.Error(rw, http.StatusText(http.StatusTooManyRequests), http.StatusTooManyRequests)
+		if b.limiter != nil && hasIP && b.limiter.Trip(ip, start.Unix()) {
+			rw.Header().Set("X-Synapside-Guard", "blocked")
+			rw.Header().Set("Retry-After", b.retryAfter)
+			http.Error(rw, http.StatusText(http.StatusTooManyRequests), http.StatusTooManyRequests)
 
-		b.telemetry.Enqueue(RawEvent{
-			IP:       ip.String(),
-			Host:     host,
-			Method:   req.Method,
-			Path:     req.URL.Path,
-			UA:       req.UserAgent(),
-			Status:   http.StatusTooManyRequests,
-			DurMs:    time.Since(start).Milliseconds(),
-			Blocked:  true,
-			RuleHint: "local_circuit_breaker",
-		})
-		return
+			b.telemetry.Enqueue(RawEvent{
+				IP:       ip.String(),
+				Host:     host,
+				Method:   req.Method,
+				Path:     req.URL.Path,
+				UA:       req.UserAgent(),
+				Status:   http.StatusTooManyRequests,
+				DurMs:    time.Since(start).Milliseconds(),
+				Blocked:  true,
+				RuleHint: "local_circuit_breaker",
+			})
+			return
+		}
 	}
 
 	rec := &statusRecorder{ResponseWriter: rw, statusCode: http.StatusOK}

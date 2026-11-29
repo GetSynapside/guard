@@ -3,13 +3,17 @@ package api
 import (
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/getSynapside/guard/backend/internal/analyzer"
@@ -39,6 +43,12 @@ type BackendStore interface {
 	CreateAgent(ctx context.Context, tenantID, name, agentType string) (*protocol.CreateAgentResponse, error)
 }
 
+type cachedAllowlist struct {
+	entries   []protocol.AllowlistEntry
+	hash      string
+	expiresAt time.Time
+}
+
 // Server exposes the Synapside Guard HTTP API (agent v1 + admin v1 + healthchecks).
 type Server struct {
 	store           BackendStore
@@ -50,6 +60,9 @@ type Server struct {
 	logger          *slog.Logger
 	defaultTenantID string
 	maxDecompressed int64
+
+	allowMu    sync.RWMutex
+	allowCache map[string]cachedAllowlist
 }
 
 func NewServer(
@@ -79,6 +92,7 @@ func NewServer(
 		logger:          logger,
 		defaultTenantID: defaultTenantID,
 		maxDecompressed: maxDecompressed,
+		allowCache:      make(map[string]cachedAllowlist),
 	}
 }
 
@@ -212,15 +226,12 @@ func (s *Server) handleSyncDecisions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if allowItems, allowErr := s.store.ListAllowlist(r.Context(), ident.TenantID); allowErr == nil {
-		entries := make([]protocol.AllowlistEntry, 0, len(allowItems))
-		for _, item := range allowItems {
-			entries = append(entries, protocol.AllowlistEntry{
-				TargetType: item.TargetType,
-				Target:     item.TargetValue,
-			})
+	clientAllowHash := strings.TrimSpace(r.URL.Query().Get("allowlist_hash"))
+	if entries, hash, allowErr := s.getSyncedAllowlist(r.Context(), ident.TenantID); allowErr == nil {
+		resp.AllowlistHash = hash
+		if resp.Reset || clientAllowHash == "" || clientAllowHash != hash {
+			resp.Allowlist = entries
 		}
-		resp.Allowlist = entries
 	} else {
 		s.logger.Warn("sync allowlist query failed", "err", allowErr)
 	}
@@ -385,11 +396,13 @@ func (s *Server) handleAdminCreateAllowlist(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusBadRequest, "invalid target")
 		return
 	}
-	item, err := s.store.AddAllowlist(r.Context(), s.tenantForAdmin(r), tType, canonical, cidr, strings.TrimSpace(req.Note))
+	tenantID := s.tenantForAdmin(r)
+	item, err := s.store.AddAllowlist(r.Context(), tenantID, tType, canonical, cidr, strings.TrimSpace(req.Note))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to add allowlist entry")
 		return
 	}
+	s.invalidateAllowlistCache(tenantID)
 	writeJSON(w, http.StatusCreated, item)
 }
 
@@ -399,7 +412,8 @@ func (s *Server) handleAdminDeleteAllowlist(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusBadRequest, "invalid allowlist id")
 		return
 	}
-	if err := s.store.DeleteAllowlist(r.Context(), s.tenantForAdmin(r), id); err != nil {
+	tenantID := s.tenantForAdmin(r)
+	if err := s.store.DeleteAllowlist(r.Context(), tenantID, id); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			writeError(w, http.StatusNotFound, "allowlist entry not found or system-protected")
 			return
@@ -407,6 +421,7 @@ func (s *Server) handleAdminDeleteAllowlist(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusInternalServerError, "failed to delete allowlist entry")
 		return
 	}
+	s.invalidateAllowlistCache(tenantID)
 	writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
 }
 
@@ -436,6 +451,63 @@ func (s *Server) handleAdminCreateAgent(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	writeJSON(w, http.StatusCreated, resp)
+}
+
+func (s *Server) getSyncedAllowlist(ctx context.Context, tenantID string) ([]protocol.AllowlistEntry, string, error) {
+	now := time.Now()
+	s.allowMu.RLock()
+	cached, ok := s.allowCache[tenantID]
+	s.allowMu.RUnlock()
+	if ok && now.Before(cached.expiresAt) {
+		return cached.entries, cached.hash, nil
+	}
+
+	items, err := s.store.ListAllowlist(ctx, tenantID)
+	if err != nil {
+		if ok {
+			return cached.entries, cached.hash, nil
+		}
+		return nil, "", err
+	}
+
+	entries := make([]protocol.AllowlistEntry, 0, len(items))
+	for _, item := range items {
+		entries = append(entries, protocol.AllowlistEntry{
+			TargetType: item.TargetType,
+			Target:     item.TargetValue,
+		})
+	}
+	sort.Slice(entries, func(i, j int) bool {
+		if entries[i].TargetType != entries[j].TargetType {
+			return entries[i].TargetType < entries[j].TargetType
+		}
+		return entries[i].Target < entries[j].Target
+	})
+
+	h := sha256.New()
+	for _, e := range entries {
+		_, _ = h.Write([]byte(e.TargetType))
+		_, _ = h.Write([]byte{0})
+		_, _ = h.Write([]byte(e.Target))
+		_, _ = h.Write([]byte{'\n'})
+	}
+	hash := hex.EncodeToString(h.Sum(nil))[:16]
+
+	s.allowMu.Lock()
+	s.allowCache[tenantID] = cachedAllowlist{
+		entries:   entries,
+		hash:      hash,
+		expiresAt: now.Add(15 * time.Second),
+	}
+	s.allowMu.Unlock()
+
+	return entries, hash, nil
+}
+
+func (s *Server) invalidateAllowlistCache(tenantID string) {
+	s.allowMu.Lock()
+	delete(s.allowCache, tenantID)
+	s.allowMu.Unlock()
 }
 
 func decodeJSONBody(r *http.Request, dst any) error {

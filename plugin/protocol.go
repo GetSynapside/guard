@@ -26,12 +26,13 @@ type AggregatedEvent struct {
 
 // DecisionsResponse is returned by GET /v1/decisions?since={cursor}&limit={limit}.
 type DecisionsResponse struct {
-	NextCursor int64            `json:"next_cursor"`
-	Reset      bool             `json:"reset"`
-	HasMore    bool             `json:"has_more"`
-	ServerTime int64            `json:"server_time"`
-	Changes    []DecisionChange `json:"changes"`
-	Allowlist  []AllowlistEntry `json:"allowlist,omitempty"`
+	NextCursor    int64            `json:"next_cursor"`
+	Reset         bool             `json:"reset"`
+	HasMore       bool             `json:"has_more"`
+	ServerTime    int64            `json:"server_time"`
+	Changes       []DecisionChange `json:"changes"`
+	AllowlistHash string           `json:"allowlist_hash,omitempty"`
+	Allowlist     []AllowlistEntry `json:"allowlist"`
 }
 
 // AllowlistEntry represents a system or tenant allowlist target synced to the plugin.
