@@ -156,6 +156,7 @@ func (s *Store) BootstrapSelfHosted(ctx context.Context, bootstrapAgentKey strin
 		{"auth_bruteforce", false, 10, 60, 3600, 429},
 		{"high_rate_ip", false, 120, 60, 1800, 429},
 		{"bad_user_agent", false, 1, 60, 7200, 403},
+		{"bad_url_probe", false, 1, 60, 7200, 403},
 		{"layer2_subnet_24", false, 30, 1800, 3600, 403},
 	}
 

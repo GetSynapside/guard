@@ -21,6 +21,7 @@ type AggregatedEvent struct {
 	Count    int    `json:"count"`
 	AvgDurMs int    `json:"avg_dur_ms"`
 	Blocked  bool   `json:"blocked"`
+	RuleHint string `json:"rule_hint,omitempty"`
 }
 
 // DecisionsResponse is returned by GET /v1/decisions?since={cursor}&limit={limit}.

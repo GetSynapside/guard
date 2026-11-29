@@ -11,23 +11,25 @@ const (
 
 // RawEvent is pushed from ServeHTTP into the non-blocking telemetry channel.
 type RawEvent struct {
-	IP      string
-	Host    string
-	Method  string
-	Path    string
-	UA      string
-	Status  int
-	DurMs   int64
-	Blocked bool
+	IP       string
+	Host     string
+	Method   string
+	Path     string
+	UA       string
+	Status   int
+	DurMs    int64
+	Blocked  bool
+	RuleHint string
 }
 
 type aggKey struct {
-	IP      string
-	Host    string
-	Method  string
-	Path    string
-	Status  int
-	Blocked bool
+	IP       string
+	Host     string
+	Method   string
+	Path     string
+	Status   int
+	Blocked  bool
+	RuleHint string
 }
 
 type aggValue struct {
@@ -79,12 +81,13 @@ func SanitizeUA(ua string) string {
 // Add folds a RawEvent into the current aggregation window.
 func (a *WindowAggregator) Add(ev RawEvent) {
 	key := aggKey{
-		IP:      ev.IP,
-		Host:    ev.Host,
-		Method:  ev.Method,
-		Path:    SanitizePath(ev.Path),
-		Status:  ev.Status,
-		Blocked: ev.Blocked,
+		IP:       ev.IP,
+		Host:     ev.Host,
+		Method:   ev.Method,
+		Path:     SanitizePath(ev.Path),
+		Status:   ev.Status,
+		Blocked:  ev.Blocked,
+		RuleHint: ev.RuleHint,
 	}
 
 	if existing, ok := a.buckets[key]; ok {
@@ -130,6 +133,7 @@ func (a *WindowAggregator) Flush() ([]AggregatedEvent, uint64) {
 			Count:    v.Count,
 			AvgDurMs: avg,
 			Blocked:  k.Blocked,
+			RuleHint: k.RuleHint,
 		})
 	}
 
