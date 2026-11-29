@@ -37,7 +37,7 @@ type localCircuitBreaker struct {
 }
 
 func newLocalCircuitBreaker(limit int, windowSec int64, maxKeys int) *localCircuitBreaker {
-	if limit <= 0 {
+	if limit < 0 {
 		return nil
 	}
 	if windowSec <= 0 {

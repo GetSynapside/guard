@@ -33,13 +33,18 @@
   - Worker assíncrono (`backend/internal/alerts/notifier.go`, `backend/internal/alerts/ssrf.go`) para Discord, Telegram, Slack e Webhook JSON (assinatura `X-Synapside-Signature` HMAC-SHA256) com cooldown por `(canal, target, reason)`, proteção SSRF em tempo de conexão (`net.Dialer.Control`) e criptografia AES-256-GCM (`enc:v1:`) em `alert_channels` (`backend/internal/storage/alerts_repo.go`)
   - Tela **Alerts** (`alerts_controller.rb`, `alerts/index.html.erb`, `alert_form_controller.js`) com botão **Send Test** e gerador interativo de `/data/coolify/proxy/dynamic/guard.yml` (`agents/index.html.erb`, `coolify_config_controller.js`)
 - [x] **Review adicional (Arquitetura, Performance & Segurança) na branch `p1/precision-usability`:**
-  - Rate-guard de DNS (`maxDNSLookupsPerSec = 20`, timeout `400ms`) no `botverify.Verifier` contra floods com `User-Agent` falsificado
-  - Bloqueio de `0.0.0.0/8` em `alerts.IsBlockedIP` e sanitização de `*url.Error` em `sanitizeDeliveryError`
-  - Ocultação de mensagens internas SQL em `POST /v1/admin/alerts` e remoção do toggle redundante de `Dry Run` nos cards `ai_scraper` e `good_bots_protection`
+  - Rate-guard de DNS (`maxDNSLookupsPerSec = 20`, timeout `400ms`, teto `maxPTRNames = 4` contra amplificação PTR) no `botverify.Verifier` contra floods com `User-Agent` falsificado
+  - Correção de *typed-nil interface panic* em `AlertStorage` quando `KMS_MASTER_KEY` não está configurada (`main.go` + guarda `b == nil` em `KMSSecretBox`)
+  - Bloqueio de `0.0.0.0/8`, NAT64 (`64:ff9b::/96`, `64:ff9b:1::/48`), faixas reservadas/broadcast e domínios `localhost.`/`.localhost` em `alerts/ssrf.go` + sanitização de `*url.Error` em `sanitizeDeliveryError`
+  - Correção de bypass de `dry_run` em `analyzer/engine.go`: `ai_scraper` e regras customizadas em `dry_run` (ou `rate_limit` abaixo do threshold) não fazem mais short-circuit sobre regras ativas (`auth_bruteforce`, `burst_404_scanner`, `high_rate_ip`)
+  - `ShardedWindowStore` (`analyzer/window.go`) agora armazena `expiresAt` por janela de regra no eviction, respeitando regras com `WindowSec` > 2 min
+  - Isolamento de `exclude_path_prefixes`: `getSyncedPolicies` só envia exclusões sem `LocalBurstLimit` para regras de rate, e exclusão em política scoped no plugin (`policies.go`) faz fallback para políticas menos específicas/global em vez de desabilitar burst globalmente
+  - Hot path do plugin otimizado: `retryAfter` pré-computado em `compiledPolicy`, retorno por ponteiro (`*compiledPolicy`), remoção do campo morto `rawPolicies`, `MatchOrAllowlisted` sem avaliação de políticas e `newLocalCircuitBreaker(0, ...)` mantendo políticas scoped ativas
+  - Ocultação de mensagens internas SQL em `POST /v1/admin/alerts`, remoção do toggle redundante de `Dry Run` nos cards `ai_scraper` e `good_bots_protection`, `read_timeout = 6s` no `GuardApiClient` e remoção de `include_config` em `good_bots_protection`
 - [x] Validação completa pós-revisão:
-  - Plugin (`go vet ./... && go test -v -race -count=1 -bench=. -benchmem ./...`): todos os testes passando; `BenchmarkEvaluateBurstPolicy` com `0 B/op, 0 allocs/op` e `BenchmarkRadixTrieLookup20kCIDRs` com `0 B/op, 0 allocs/op`
+  - Plugin (`go vet ./... && go test -v -race -count=1 -bench=. -benchmem ./...`): 12/12 testes passando; `BenchmarkEvaluateBurstPolicy` com `0 B/op, 0 allocs/op` e `BenchmarkRadixTrieLookup20kCIDRs` com `0 B/op, 0 allocs/op`
   - Backend (`go vet ./... && go test -v -race -count=1 ./... && go build ./cmd/server`): todos os pacotes passando sem race
-  - Dashboard (`npm run build:css && bin/rails test`): 11 testes, 45 assertions, 0 falhas
+  - Dashboard (`bin/rails test`): 11 testes, 45 assertions, 0 falhas
 - [x] PR consolidado (`p1/precision-usability` -> `main`) aberto para revisão manual ([PR #14](https://github.com/GetSynapside/guard/pull/14))
 
 ### O que precisa ser feito ainda

@@ -749,6 +749,46 @@ func BenchmarkEvaluateBurstPolicy(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		_, _, _, _, _, _ = cache.EvaluateBurstPolicy(ip, "api.example.com", "POST", "/api/ai/chat", now)
+		_, _, _, _, _ = cache.EvaluateBurstPolicy(ip, "api.example.com", "POST", "/api/ai/chat", now)
+	}
+}
+
+func TestScopedPolicyExcludeFallsBackToGlobalAndZeroGlobalLimitStillEnforcesScoped(t *testing.T) {
+	cache := NewDecisionCache()
+	now := time.Now().Unix()
+	cache.ApplySyncFull(nil, nil, []RoutePolicy{
+		{
+			ID:                  "strict-api",
+			Hosts:               []string{"api.example.com"},
+			PathPrefixes:        []string{"/api/"},
+			ExcludePathPrefixes: []string{"/api/webhook"},
+			BurstLimit:          5,
+			BurstWindowSec:      10,
+		},
+	}, true, now)
+
+	ip := netip.MustParseAddr("203.0.113.44")
+	// /api/webhook is excluded from strict-api, so it must NOT match strict-api AND must NOT globally skip burst
+	_, _, _, skipBurst, pol := cache.EvaluateBurstPolicy(ip, "api.example.com", "POST", "/api/webhook", now)
+	if skipBurst {
+		t.Fatal("scoped rule exclude_path_prefixes must not globally disable burst limiting")
+	}
+	if pol != nil {
+		t.Fatalf("expected nil policy for excluded path, got %+v", pol)
+	}
+
+	// Global limit=0 disables global Trip() but still enforces TripScoped()
+	cb := newLocalCircuitBreaker(0, 5, defaultMaxBurstKeys)
+	if cb == nil {
+		t.Fatal("expected limiter instance when limit == 0 so scoped policies remain active")
+	}
+	if cb.Trip(ip, now) {
+		t.Fatal("global Trip() must not trip when global limit == 0")
+	}
+	if cb.TripScoped(ip, 42, 1, 5, now) {
+		t.Fatal("first scoped request should not trip")
+	}
+	if !cb.TripScoped(ip, 42, 1, 5, now) {
+		t.Fatal("second scoped request should trip even with global limit == 0")
 	}
 }

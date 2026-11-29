@@ -2,6 +2,7 @@ package guard_bouncer
 
 import (
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -14,6 +15,7 @@ type compiledPolicy struct {
 	excludePrefixes []string
 	burstLimit      int
 	burstWindowSec  int64
+	retryAfter      string
 	specificity     int
 }
 
@@ -118,6 +120,7 @@ func compileRoutePolicies(raw []RoutePolicy, baselineExcludes []string) ([]compi
 			excludePrefixes: excludes,
 			burstLimit:      rp.BurstLimit,
 			burstWindowSec:  winSec,
+			retryAfter:      strconv.FormatInt(winSec, 10),
 			specificity:     spec,
 		})
 	}
@@ -133,10 +136,10 @@ func compileRoutePolicies(raw []RoutePolicy, baselineExcludes []string) ([]compi
 }
 
 // evaluatePolicies inspects compiled route policies without heap allocations.
-// Returns (skipBurst, matchedPolicy, hasPolicy).
-func evaluatePolicies(policies []compiledPolicy, globalExcludes []string, host, method, path string) (bool, compiledPolicy, bool) {
+// Returns (skipBurst, matchedPolicy). A non-nil matchedPolicy has burstLimit > 0.
+func evaluatePolicies(policies []compiledPolicy, globalExcludes []string, host, method, path string) (bool, *compiledPolicy) {
 	if matchPrefixFoldAny(path, globalExcludes) {
-		return true, compiledPolicy{}, false
+		return true, nil
 	}
 	for i := range policies {
 		p := &policies[i]
@@ -150,13 +153,18 @@ func evaluatePolicies(policies []compiledPolicy, globalExcludes []string, host, 
 			continue
 		}
 		if len(p.excludePrefixes) > 0 && matchPrefixFoldAny(path, p.excludePrefixes) {
-			return true, compiledPolicy{}, false
+			if p.burstLimit <= 0 {
+				return true, nil
+			}
+			// Scoped burst rule exclusion only opts out of this specific rule;
+			// continue evaluating less-specific policies and global burst.
+			continue
 		}
 		if p.burstLimit > 0 {
-			return false, *p, true
+			return false, p
 		}
 	}
-	return false, compiledPolicy{}, false
+	return false, nil
 }
 
 func matchHostList(host string, patterns []string) bool {

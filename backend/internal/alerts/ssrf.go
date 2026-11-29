@@ -15,8 +15,20 @@ import (
 )
 
 var (
-	cgnatPrefix        = netip.MustParsePrefix("100.64.0.0/10")
-	thisNetworkPrefix  = netip.MustParsePrefix("0.0.0.0/8")
+	blockedExtraPrefixes = []netip.Prefix{
+		netip.MustParsePrefix("0.0.0.0/8"),          // "This" network (RFC 1122)
+		netip.MustParsePrefix("100.64.0.0/10"),      // Shared / CGNAT (RFC 6598)
+		netip.MustParsePrefix("192.0.0.0/24"),       // IETF Protocol Assignments
+		netip.MustParsePrefix("192.0.2.0/24"),       // TEST-NET-1
+		netip.MustParsePrefix("198.18.0.0/15"),      // Benchmarking
+		netip.MustParsePrefix("198.51.100.0/24"),    // TEST-NET-2
+		netip.MustParsePrefix("203.0.113.0/24"),     // TEST-NET-3
+		netip.MustParsePrefix("240.0.0.0/4"),        // Reserved / Broadcast (includes 255.255.255.255)
+		netip.MustParsePrefix("64:ff9b::/96"),       // NAT64 well-known prefix (RFC 6052)
+		netip.MustParsePrefix("64:ff9b:1::/48"),     // NAT64 local-use prefix (RFC 8215)
+		netip.MustParsePrefix("100::/64"),           // Discard-only IPv6 (RFC 6666)
+		netip.MustParsePrefix("2001:db8::/32"),      // Documentation IPv6
+	}
 	telegramTokenRegex = regexp.MustCompile(`^[0-9]{5,16}:[A-Za-z0-9_-]{20,64}$`)
 	telegramChatRegex  = regexp.MustCompile(`^(-?[0-9]{4,20}|@[A-Za-z0-9_]{5,32})$`)
 )
@@ -82,8 +94,8 @@ func ValidateChannelConfig(channelType string, raw ChannelSecretConfig) (Channel
 		if err != nil {
 			return ChannelSecretConfig{}, "", err
 		}
-		host := strings.ToLower(u.Hostname())
-		if host == "localhost" || strings.HasSuffix(host, ".local") || strings.HasSuffix(host, ".internal") {
+		host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+		if host == "localhost" || strings.HasSuffix(host, ".localhost") || strings.HasSuffix(host, ".local") || strings.HasSuffix(host, ".internal") {
 			return ChannelSecretConfig{}, "", errors.New("webhook host cannot target local/internal domains")
 		}
 		if ip, parseErr := netip.ParseAddr(host); parseErr == nil {
@@ -143,20 +155,26 @@ func maskURL(u *url.URL) string {
 }
 
 // IsBlockedIP returns true if ip is loopback, private (RFC1918 / ULA), link-local/metadata,
-// CGNAT, multicast, or unspecified.
+// CGNAT, NAT64, multicast, reserved, or unspecified.
 func IsBlockedIP(ip netip.Addr) bool {
 	if !ip.IsValid() {
 		return true
 	}
 	ip = ip.Unmap()
-	return ip.IsLoopback() ||
+	if ip.IsLoopback() ||
 		ip.IsPrivate() ||
 		ip.IsLinkLocalUnicast() ||
 		ip.IsLinkLocalMulticast() ||
 		ip.IsMulticast() ||
-		ip.IsUnspecified() ||
-		cgnatPrefix.Contains(ip) ||
-		thisNetworkPrefix.Contains(ip)
+		ip.IsUnspecified() {
+		return true
+	}
+	for _, p := range blockedExtraPrefixes {
+		if p.Contains(ip) {
+			return true
+		}
+	}
+	return false
 }
 
 // NewSSRFSafeHTTPClient creates an HTTP client that disables redirects, requires TLS 1.2+,

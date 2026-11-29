@@ -109,7 +109,7 @@
         </div>
 
         <%= form_with url: rule_path(rule["id"]), method: :patch, class: "space-y-3" do |f| %>
-          <%= f.hidden_field :include_config, value: "1" %>
+          <%= f.hidden_field :include_config, value: "1" unless rule["rule_key"] == "good_bots_protection" %>
           <%= f.hidden_field :rule_mode, value: cfg["rule_mode"] if cfg["rule_mode"].present? %>
 
           <% if rule["rule_key"] == "good_bots_protection" %>

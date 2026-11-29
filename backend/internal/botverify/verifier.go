@@ -21,6 +21,7 @@ const (
 	maxCacheEntries     = 4096
 	maxFeedBodyBytes    = 1 << 20 // 1 MB
 	maxDNSLookupsPerSec = 20
+	maxPTRNames         = 4
 )
 
 // DNSResolver abstracts reverse and forward DNS lookups for deterministic testing.
@@ -229,7 +230,10 @@ func (v *Verifier) verifyFCrDNS(ctx context.Context, ip netip.Addr, provider str
 	}
 
 	allowedSuffixes := allowedRDNSSuffixes(provider)
-	for _, rawName := range names {
+	for i, rawName := range names {
+		if i >= maxPTRNames {
+			break
+		}
 		host := strings.ToLower(strings.TrimSpace(rawName))
 		if !strings.HasSuffix(host, ".") {
 			host += "."

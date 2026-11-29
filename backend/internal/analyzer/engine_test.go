@@ -256,3 +256,75 @@ func TestGoodBotsProtectionAndAIScrapersGovernance(t *testing.T) {
 		t.Fatalf("expected immediate 403 ban for Bytespider, got %+v", repo.bans)
 	}
 }
+
+func TestDryRunAIScraperDoesNotBypassEnforcedRules(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	repo := &fakeDecisionRepo{allowlisted: map[string]bool{}}
+	decSvc := decisions.NewService(repo, logger)
+
+	rules := []protocol.RuleItem{
+		{
+			RuleKey:        "ai_scraper",
+			Enabled:        true,
+			DryRun:         true,
+			Threshold:      20,
+			WindowSec:      60,
+			BanDurationSec: 86400,
+			StatusCode:     403,
+			Config:         protocol.RuleConfig{RuleMode: "ai_scraper", ActionMode: "dry_run"},
+		},
+		{
+			RuleKey:        "auth_bruteforce",
+			Enabled:        true,
+			DryRun:         false,
+			Threshold:      5,
+			WindowSec:      60,
+			BanDurationSec: 3600,
+			StatusCode:     429,
+		},
+	}
+
+	engine := NewEngine(decSvc, func(context.Context, string) ([]protocol.RuleItem, error) {
+		return rules, nil
+	}, metrics.NoopRecorder{}, logger)
+
+	// Attacker spoofs GPTBot UA while brute-forcing /api/login:
+	// must emit ai_scraper dry-run AND STILL enforce auth_bruteforce ban.
+	engine.AnalyzeBatch(context.Background(), "tenant-1", protocol.EventBatch{
+		Events: []protocol.AggregatedEvent{
+			{IP: "203.0.113.88", Method: "POST", Path: "/api/login", UA: "GPTBot/1.0", Status: 401, Count: 6},
+		},
+	})
+
+	var sawDryAI, sawEnforcedAuth bool
+	for _, b := range repo.bans {
+		if b.Reason == "rule:ai_scraper" && b.DryRun {
+			sawDryAI = true
+		}
+		if b.Reason == "rule:auth_bruteforce" && !b.DryRun {
+			sawEnforcedAuth = true
+		}
+	}
+	if !sawDryAI || !sawEnforcedAuth {
+		t.Fatalf("expected both dry-run ai_scraper and enforced auth_bruteforce, got %+v", repo.bans)
+	}
+}
+
+func TestWindowEvictionRespectsLongRuleWindow(t *testing.T) {
+	store := NewShardedWindowStore()
+	base := time.Now()
+	// 10-minute window rule
+	store.Record("t1|auth|203.0.113.9", "/login", 401, 3, true, 10*time.Minute, base)
+	// Eviction sweep at +3 minutes must NOT wipe a 10-minute window
+	store.EvictExpired(2*time.Minute, base.Add(3*time.Minute))
+	snap := store.Record("t1|auth|203.0.113.9", "/login", 401, 2, true, 10*time.Minute, base.Add(3*time.Minute))
+	if snap.AuthFails != 5 {
+		t.Fatalf("expected 5 accumulated auth fails inside 10m window, got %d", snap.AuthFails)
+	}
+	// Eviction sweep after 11 minutes MUST purge it
+	store.EvictExpired(2*time.Minute, base.Add(11*time.Minute))
+	snapAfter := store.Record("t1|auth|203.0.113.9", "/login", 401, 1, true, 10*time.Minute, base.Add(11*time.Minute))
+	if snapAfter.AuthFails != 1 {
+		t.Fatalf("expected fresh window after expiry, got %d", snapAfter.AuthFails)
+	}
+}

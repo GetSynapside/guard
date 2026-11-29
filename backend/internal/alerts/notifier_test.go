@@ -29,7 +29,11 @@ func TestSSRFValidationAndBlockedIPs(t *testing.T) {
 		"https://169.254.169.254/latest/meta-data/",
 		"https://10.0.0.5/hook",
 		"https://localhost/hook",
+		"https://localhost./hook",
+		"https://sub.localhost/hook",
 		"https://evil.internal/hook",
+		"https://evil.internal./hook",
+		"https://[64:ff9b::169.254.169.254]/latest/meta-data/",
 	} {
 		if _, _, err := ValidateChannelConfig("webhook", ChannelSecretConfig{WebhookURL: bad}); err == nil {
 			t.Fatalf("expected SSRF rejection for %s", bad)
@@ -48,8 +52,12 @@ func TestSSRFValidationAndBlockedIPs(t *testing.T) {
 	if err != nil || maskedTg != "telegram:chat:-100123456789" {
 		t.Fatalf("unexpected telegram validation: masked=%q err=%v", maskedTg, err)
 	}
-	if !IsBlockedIP(netip.MustParseAddr("169.254.169.254")) || !IsBlockedIP(netip.MustParseAddr("100.64.0.1")) {
-		t.Fatal("expected metadata and CGNAT IPs to be blocked")
+	if !IsBlockedIP(netip.MustParseAddr("169.254.169.254")) ||
+		!IsBlockedIP(netip.MustParseAddr("100.64.0.1")) ||
+		!IsBlockedIP(netip.MustParseAddr("64:ff9b::169.254.169.254")) ||
+		!IsBlockedIP(netip.MustParseAddr("0.0.0.1")) ||
+		!IsBlockedIP(netip.MustParseAddr("255.255.255.255")) {
+		t.Fatal("expected metadata, CGNAT, NAT64, 0/8, and broadcast IPs to be blocked")
 	}
 	if IsBlockedIP(netip.MustParseAddr("8.8.8.8")) {
 		t.Fatal("expected public IP not to be blocked")

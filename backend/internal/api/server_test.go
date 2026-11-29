@@ -235,6 +235,18 @@ func (policyStubStore) ListRules(context.Context, string) ([]protocol.RuleItem, 
 				LocalBurstLimit: 5,
 			},
 		},
+		{
+			// Non-rate rule with exclude_path_prefixes and LocalBurstLimit=0 must NOT be synced to edge burst policies
+			ID:        "r2",
+			RuleKey:   "auth_bruteforce",
+			IsCustom:  false,
+			Enabled:   true,
+			Threshold: 10,
+			WindowSec: 60,
+			Config: protocol.RuleConfig{
+				ExcludePathPrefixes: []string{"/public-auth/"},
+			},
+		},
 	}, nil
 }
 

@@ -179,39 +179,40 @@ func (e *Engine) AnalyzeBatch(ctx context.Context, tenantID string, batch protoc
 				dryRule := r
 				dryRule.DryRun = true
 				e.trigger(ctx, tenantID, ev.IP, ev.UA, dryRule, goodBotsProtected)
-				continue
-			}
-			if actionMode == "rate_limit" {
+				// Do NOT short-circuit: a shadow AI rule must never mask enforced auth/rate/404 rules.
+			} else if actionMode == "rate_limit" {
 				snap := e.store.Record(scopeKey(tenantID, r.RuleKey, ev.IP), ev.Path, ev.Status, count, false, ruleWindow(r), now)
 				if snap.TotalReqs >= r.Threshold {
 					rlRule := r
 					rlRule.StatusCode = 429
 					e.trigger(ctx, tenantID, ev.IP, ev.UA, rlRule, goodBotsProtected)
+					continue
 				}
+			} else {
+				// Default / "ban"
+				banRule := r
+				if banRule.StatusCode != 429 {
+					banRule.StatusCode = 403
+				}
+				e.trigger(ctx, tenantID, ev.IP, ev.UA, banRule, goodBotsProtected)
 				continue
 			}
-			// Default / "ban"
-			banRule := r
-			if banRule.StatusCode != 429 {
-				banRule.StatusCode = 403
-			}
-			e.trigger(ctx, tenantID, ev.IP, ev.UA, banRule, goodBotsProtected)
-			continue
 		}
 
 		// 2. Scoped custom rules (evaluated in specificity order before global fallbacks)
-		customMatched := false
+		customEnforced := false
 		for _, cr := range ruleSet.customRules {
 			if !cr.Enabled || !matchesRuleScope(ev, cr.Config) {
 				continue
 			}
+			triggered := false
 			switch cr.Config.RuleMode {
 			case "404_burst":
 				if ev.Status == 404 {
 					snap := e.store.Record(scopeKey(tenantID, cr.RuleKey, ev.IP), ev.Path, ev.Status, count, false, ruleWindow(cr), now)
 					if snap.Status404 >= cr.Threshold {
 						e.trigger(ctx, tenantID, ev.IP, ev.UA, cr, goodBotsProtected)
-						customMatched = true
+						triggered = true
 					}
 				}
 			case "auth_fail":
@@ -220,21 +221,22 @@ func (e *Engine) AnalyzeBatch(ctx context.Context, tenantID string, batch protoc
 					snap := e.store.Record(scopeKey(tenantID, cr.RuleKey, ev.IP), ev.Path, ev.Status, count, true, ruleWindow(cr), now)
 					if snap.AuthFails >= cr.Threshold {
 						e.trigger(ctx, tenantID, ev.IP, ev.UA, cr, goodBotsProtected)
-						customMatched = true
+						triggered = true
 					}
 				}
 			default: // "rate"
 				snap := e.store.Record(scopeKey(tenantID, cr.RuleKey, ev.IP), ev.Path, ev.Status, count, false, ruleWindow(cr), now)
 				if snap.TotalReqs >= cr.Threshold {
 					e.trigger(ctx, tenantID, ev.IP, ev.UA, cr, goodBotsProtected)
-					customMatched = true
+					triggered = true
 				}
 			}
-			if customMatched {
+			if triggered && !cr.DryRun {
+				customEnforced = true
 				break
 			}
 		}
-		if customMatched {
+		if customEnforced {
 			continue
 		}
 

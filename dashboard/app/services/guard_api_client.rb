@@ -120,7 +120,7 @@ class GuardApiClient
     http = Net::HTTP.new(uri.host, uri.port)
     http.use_ssl = (uri.scheme == "https")
     http.open_timeout = 2
-    http.read_timeout = 4
+    http.read_timeout = 6
 
     req_class = {
       get: Net::HTTP::Get,

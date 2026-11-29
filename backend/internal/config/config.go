@@ -50,10 +50,16 @@ func NewKMSSecretBox(masterKey []byte) *KMSSecretBox {
 }
 
 func (b *KMSSecretBox) Encrypt(plaintext string) (string, error) {
+	if b == nil || len(b.masterKey) != 32 {
+		return "", fmt.Errorf("KMS master key not configured")
+	}
 	return EncryptSecret(plaintext, b.masterKey)
 }
 
 func (b *KMSSecretBox) Decrypt(encoded string) (string, error) {
+	if b == nil || len(b.masterKey) != 32 {
+		return "", fmt.Errorf("KMS master key not configured")
+	}
 	return DecryptSecret(encoded, b.masterKey)
 }
 

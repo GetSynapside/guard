@@ -77,7 +77,11 @@ func main() {
 	}
 
 	decisionsSvc := decisions.NewService(store, logger)
-	alertStore := storage.NewAlertStorage(store, config.NewKMSSecretBox(cfg.KMSMasterKey), cfg.AppMode)
+	var alertSecretBox storage.SecretBox
+	if box := config.NewKMSSecretBox(cfg.KMSMasterKey); box != nil {
+		alertSecretBox = box
+	}
+	alertStore := storage.NewAlertStorage(store, alertSecretBox, cfg.AppMode)
 	alertNotifier := alerts.NewNotifier(alertStore, nil, logger)
 	decisionsSvc.SetNotifier(alertNotifier)
 	go alertNotifier.Run(ctx)

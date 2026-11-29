@@ -33,7 +33,6 @@ type DecisionSnapshot struct {
 	allowCIDRs     map[netip.Prefix]struct{}
 	allowTrie      *cidrTrie
 	allowDomains   map[string]struct{}
-	rawPolicies    []RoutePolicy
 	policies       []compiledPolicy
 	globalExcludes []string
 }
@@ -85,28 +84,37 @@ func NewDecisionCacheWithConfig(baselineExcludes []string) *DecisionCache {
 
 // EvaluateBurstPolicy performs a single atomic snapshot load and evaluates allowlist,
 // active block decisions, and scoped local burst policies for the request.
-func (c *DecisionCache) EvaluateBurstPolicy(ip netip.Addr, host, method, path string, nowUnix int64) (BlockRule, bool, bool, bool, compiledPolicy, bool) {
+func (c *DecisionCache) EvaluateBurstPolicy(ip netip.Addr, host, method, path string, nowUnix int64) (BlockRule, bool, bool, bool, *compiledPolicy) {
 	s, ok := c.snap.Load().(*DecisionSnapshot)
 	if !ok || s == nil {
-		return BlockRule{}, false, false, false, compiledPolicy{}, false
+		return BlockRule{}, false, false, false, nil
 	}
 
 	if s.isAllowlisted(ip, host) {
-		return BlockRule{}, false, true, false, compiledPolicy{}, false
+		return BlockRule{}, false, true, false, nil
 	}
 
 	if rule, blocked := s.matchBlocked(ip, host, nowUnix); blocked {
-		return rule, true, false, false, compiledPolicy{}, false
+		return rule, true, false, false, nil
 	}
 
-	skipBurst, matchedPol, hasPol := evaluatePolicies(s.policies, s.globalExcludes, host, method, path)
-	return BlockRule{}, false, false, skipBurst, matchedPol, hasPol
+	skipBurst, matchedPol := evaluatePolicies(s.policies, s.globalExcludes, host, method, path)
+	return BlockRule{}, false, false, skipBurst, matchedPol
 }
 
 // MatchOrAllowlisted performs a single atomic snapshot load and evaluates allowlist and active blocks.
 func (c *DecisionCache) MatchOrAllowlisted(ip netip.Addr, host string, nowUnix int64) (BlockRule, bool, bool) {
-	rule, blocked, allowlisted, _, _, _ := c.EvaluateBurstPolicy(ip, host, "", "", nowUnix)
-	return rule, blocked, allowlisted
+	s, ok := c.snap.Load().(*DecisionSnapshot)
+	if !ok || s == nil {
+		return BlockRule{}, false, false
+	}
+	if s.isAllowlisted(ip, host) {
+		return BlockRule{}, false, true
+	}
+	if rule, blocked := s.matchBlocked(ip, host, nowUnix); blocked {
+		return rule, true, false
+	}
+	return BlockRule{}, false, false
 }
 
 // Match checks IP, CIDR, and Host against the current snapshot without locks.
@@ -205,7 +213,6 @@ func (c *DecisionCache) ApplySyncFull(changes []DecisionChange, allowlist []Allo
 			next.allowTrie = cur.allowTrie
 		}
 		if policies == nil && cur != nil {
-			next.rawPolicies = cur.rawPolicies
 			next.policies = cur.policies
 			next.globalExcludes = cur.globalExcludes
 		}
@@ -296,8 +303,6 @@ func (c *DecisionCache) ApplySyncFull(changes []DecisionChange, allowlist []Allo
 	}
 
 	if policiesChanged {
-		next.rawPolicies = make([]RoutePolicy, len(policies))
-		copy(next.rawPolicies, policies)
 		next.policies, next.globalExcludes = compileRoutePolicies(policies, c.baselineExcludes)
 	}
 
@@ -371,7 +376,6 @@ func cloneSnapshot(src *DecisionSnapshot, baselineExcludes []string, nowUnix int
 	}
 	copyAllowlist(src, dst)
 	addSystemBaselineAllowlist(dst)
-	dst.rawPolicies = src.rawPolicies
 	dst.policies = src.policies
 	dst.globalExcludes = src.globalExcludes
 	return dst, cidrsExpired

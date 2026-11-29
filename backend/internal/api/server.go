@@ -743,11 +743,8 @@ func (s *Server) getSyncedPolicies(ctx context.Context, tenantID string) ([]prot
 			continue
 		}
 		cfg := r.Config
-		hasScope := len(cfg.Hosts) > 0 || len(cfg.Methods) > 0 || len(cfg.PathPrefixes) > 0 || len(cfg.ExcludePathPrefixes) > 0
-		if cfg.LocalBurstLimit <= 0 && !hasScope {
-			continue
-		}
-		if cfg.LocalBurstLimit <= 0 && len(cfg.ExcludePathPrefixes) == 0 {
+		isRateExcludeRule := r.RuleKey == "high_rate_ip" || (r.IsCustom && (cfg.RuleMode == "" || cfg.RuleMode == "rate"))
+		if cfg.LocalBurstLimit <= 0 && (!isRateExcludeRule || len(cfg.ExcludePathPrefixes) == 0) {
 			continue
 		}
 		policies = append(policies, protocol.RoutePolicy{

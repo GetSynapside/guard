@@ -11,9 +11,10 @@ const (
 	maxEntriesPerShard = 2048
 )
 
-// ipWindow tracks sliding-window counters for a single (tenant, ip) pair.
+// ipWindow tracks sliding-window counters for a single (tenant, rule, ip) key.
 type ipWindow struct {
 	windowStart time.Time
+	expiresAt   time.Time
 	totalReqs   int
 	status404   int
 	authFails   int
@@ -71,6 +72,7 @@ func (s *ShardedWindowStore) Record(scopeKey, path string, status, count int, is
 		}
 		w = &ipWindow{
 			windowStart: now,
+			expiresAt:   now.Add(windowDur),
 			paths404:    make(map[string]struct{}, 8),
 		}
 		sh.entries[scopeKey] = w
@@ -96,13 +98,13 @@ func (s *ShardedWindowStore) Record(scopeKey, path string, status, count int, is
 	}
 }
 
-// EvictExpired removes stale entries across all shards.
+// EvictExpired removes stale entries across all shards, respecting each entry's own window expiresAt.
 func (s *ShardedWindowStore) EvictExpired(maxAge time.Duration, now time.Time) {
 	for i := range s.shards {
 		sh := &s.shards[i]
 		sh.mu.Lock()
 		for k, v := range sh.entries {
-			if now.Sub(v.lastSeen) > maxAge {
+			if (!v.expiresAt.IsZero() && now.After(v.expiresAt)) || (v.expiresAt.IsZero() && now.Sub(v.lastSeen) > maxAge) {
 				delete(sh.entries, k)
 			}
 		}
@@ -113,7 +115,7 @@ func (s *ShardedWindowStore) EvictExpired(maxAge time.Duration, now time.Time) {
 func evictOldest(sh *shard, now time.Time, maxAge time.Duration) {
 	removed := 0
 	for k, v := range sh.entries {
-		if now.Sub(v.lastSeen) > maxAge {
+		if (!v.expiresAt.IsZero() && now.After(v.expiresAt)) || (v.expiresAt.IsZero() && now.Sub(v.lastSeen) > maxAge) {
 			delete(sh.entries, k)
 			removed++
 		}

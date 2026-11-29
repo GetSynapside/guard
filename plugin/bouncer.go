@@ -113,7 +113,7 @@ func (b *Bouncer) ServeHTTP(rw http.ResponseWriter, req *http.Request) {
 	ip, hasIP := b.extractor.Extract(req)
 	host := normalizeHost(req.Host)
 
-	rule, blocked, allowlisted, skipBurst, matchedPol, hasPol := b.cache.EvaluateBurstPolicy(ip, host, req.Method, req.URL.Path, start.Unix())
+	rule, blocked, allowlisted, skipBurst, matchedPol := b.cache.EvaluateBurstPolicy(ip, host, req.Method, req.URL.Path, start.Unix())
 	if blocked {
 		rw.Header().Set("X-Synapside-Guard", "blocked")
 		http.Error(rw, http.StatusText(rule.StatusCode), rule.StatusCode)
@@ -161,9 +161,9 @@ func (b *Bouncer) ServeHTTP(rw http.ResponseWriter, req *http.Request) {
 		if !skipBurst && b.limiter != nil && hasIP {
 			var tripped bool
 			retryAfter := b.retryAfter
-			if hasPol && matchedPol.burstLimit > 0 {
+			if matchedPol != nil && matchedPol.burstLimit > 0 {
 				tripped = b.limiter.TripScoped(ip, matchedPol.scopeID, matchedPol.burstLimit, matchedPol.burstWindowSec, start.Unix())
-				retryAfter = strconv.FormatInt(matchedPol.burstWindowSec, 10)
+				retryAfter = matchedPol.retryAfter
 			} else {
 				tripped = b.limiter.Trip(ip, start.Unix())
 			}
