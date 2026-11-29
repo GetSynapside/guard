@@ -30,6 +30,13 @@ type DecisionsResponse struct {
 	HasMore    bool             `json:"has_more"`
 	ServerTime int64            `json:"server_time"`
 	Changes    []DecisionChange `json:"changes"`
+	Allowlist  []AllowlistEntry `json:"allowlist,omitempty"`
+}
+
+// AllowlistEntry represents a system or tenant allowlist target synced to the plugin.
+type AllowlistEntry struct {
+	TargetType string `json:"target_type"` // "ip", "cidr", "domain"
+	Target     string `json:"target"`
 }
 
 // DecisionChange represents a single ban or unban delta.

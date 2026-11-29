@@ -31,6 +31,13 @@ type DecisionsResponse struct {
 	HasMore    bool             `json:"has_more"`
 	ServerTime int64            `json:"server_time"`
 	Changes    []DecisionChange `json:"changes"`
+	Allowlist  []AllowlistEntry `json:"allowlist,omitempty"`
+}
+
+// AllowlistEntry matches plugin/protocol.go for syncing system and tenant allowlist targets.
+type AllowlistEntry struct {
+	TargetType string `json:"target_type"`
+	Target     string `json:"target"`
 }
 
 type DecisionChange struct {

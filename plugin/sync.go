@@ -99,8 +99,8 @@ func (s *syncWorker) syncOnce(ctx context.Context) error {
 		}
 
 		nowUnix := time.Now().Unix()
-		if payload.Reset || len(payload.Changes) > 0 {
-			s.cache.ApplyChanges(payload.Changes, payload.Reset, nowUnix)
+		if payload.Reset || len(payload.Changes) > 0 || payload.Allowlist != nil {
+			s.cache.ApplySync(payload.Changes, payload.Allowlist, payload.Reset, nowUnix)
 		}
 		if payload.NextCursor >= s.cursor || payload.Reset {
 			s.cursor = payload.NextCursor

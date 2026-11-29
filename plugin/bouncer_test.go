@@ -4,6 +4,7 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -252,5 +253,90 @@ func BenchmarkBouncerServeHTTP(b *testing.B) {
 	for i := 0; i < b.N; i++ {
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
+	}
+}
+
+func TestRadixTrieIPv4IPv6AndAllowlistSync(t *testing.T) {
+	cache := NewDecisionCache()
+	now := time.Now().Unix()
+
+	changes := []DecisionChange{
+		{Rev: 1, Action: "ban", TargetType: "cidr", Target: "198.51.100.0/24", StatusCode: 403, ExpiresAt: now + 300},
+		{Rev: 2, Action: "ban", TargetType: "cidr", Target: "198.51.100.128/25", StatusCode: 429, ExpiresAt: now + 300},
+		{Rev: 3, Action: "ban", TargetType: "cidr", Target: "2001:db8:abcd::/48", StatusCode: 403, ExpiresAt: now + 300},
+	}
+	allowlist := []AllowlistEntry{
+		{TargetType: "ip", Target: "198.51.100.130"},
+		{TargetType: "cidr", Target: "10.0.0.0/8"},
+		{TargetType: "cidr", Target: "2001:db8:abcd:1::/64"},
+		{TargetType: "domain", Target: "*.trusted.local"},
+	}
+
+	cache.ApplySync(changes, allowlist, true, now)
+
+	// Most specific CIDR wins (429 on /25 vs 403 on /24)
+	if rule, ok := cache.Match(netip.MustParseAddr("198.51.100.200"), "app.local", now); !ok || rule.StatusCode != 429 {
+		t.Fatalf("expected 429 from /25, got ok=%v rule=%+v", ok, rule)
+	}
+	// Broader /24 matches outside /25
+	if rule, ok := cache.Match(netip.MustParseAddr("198.51.100.10"), "app.local", now); !ok || rule.StatusCode != 403 {
+		t.Fatalf("expected 403 from /24, got ok=%v rule=%+v", ok, rule)
+	}
+	// IPv6 CIDR ban
+	if rule, ok := cache.Match(netip.MustParseAddr("2001:db8:abcd:2::1"), "app.local", now); !ok || rule.StatusCode != 403 {
+		t.Fatalf("expected 403 from IPv6 /48, got ok=%v rule=%+v", ok, rule)
+	}
+	// Allowlist IP overrides CIDR ban
+	if !cache.IsAllowlisted(netip.MustParseAddr("198.51.100.130"), "app.local") {
+		t.Fatalf("expected 198.51.100.130 to be allowlisted")
+	}
+	if _, ok := cache.Match(netip.MustParseAddr("198.51.100.130"), "app.local", now); ok {
+		t.Fatalf("allowlisted IP must not be blocked")
+	}
+	// Allowlist IPv6 CIDR overrides IPv6 /48 ban
+	if !cache.IsAllowlisted(netip.MustParseAddr("2001:db8:abcd:1::42"), "app.local") {
+		t.Fatalf("expected IPv6 /64 to be allowlisted")
+	}
+	if _, ok := cache.Match(netip.MustParseAddr("2001:db8:abcd:1::42"), "app.local", now); ok {
+		t.Fatalf("allowlisted IPv6 CIDR must not be blocked")
+	}
+	// Allowlist IPv4 CIDR and wildcard domain
+	if !cache.IsAllowlisted(netip.MustParseAddr("10.20.30.40"), "app.local") {
+		t.Fatalf("expected 10.0.0.0/8 to be allowlisted")
+	}
+	if !cache.IsAllowlisted(netip.MustParseAddr("192.0.2.1"), "api.trusted.local") {
+		t.Fatalf("expected wildcard domain to be allowlisted")
+	}
+}
+
+func BenchmarkRadixTrieLookup20kCIDRs(b *testing.B) {
+	cache := NewDecisionCache()
+	now := time.Now().Unix()
+	changes := make([]DecisionChange, 0, 20000)
+	for i := 0; i < 20000; i++ {
+		o1 := 11 + (i / 65536)
+		o2 := (i / 256) % 256
+		o3 := i % 256
+		changes = append(changes, DecisionChange{
+			Rev:        int64(i + 1),
+			Action:     "ban",
+			TargetType: "cidr",
+			Target:     fmt.Sprintf("%d.%d.%d.0/24", o1, o2, o3),
+			StatusCode: 403,
+			ExpiresAt:  now + 3600,
+		})
+	}
+	cache.ApplySync(changes, nil, true, now)
+
+	ipHit := netip.MustParseAddr("11.78.31.42")
+	ipMiss := netip.MustParseAddr("203.0.113.10")
+
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if i%2 == 0 {
+			cache.Match(ipHit, "app.local", now)
+		} else {
+			cache.Match(ipMiss, "app.local", now)
+		}
 	}
 }
