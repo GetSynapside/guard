@@ -87,7 +87,16 @@ func (e *Engine) AnalyzeBatch(ctx context.Context, tenantID string, batch protoc
 
 	now := time.Now()
 	for _, ev := range batch.Events {
-		if ev.Blocked || ev.IP == "" {
+		if ev.IP == "" {
+			continue
+		}
+		if ev.RuleHint == "bad_url_probe" {
+			if r, ok := rules["bad_url_probe"]; ok && r.Enabled {
+				e.trigger(ctx, tenantID, ev.IP, r)
+			}
+			continue
+		}
+		if ev.Blocked {
 			continue
 		}
 		count := ev.Count

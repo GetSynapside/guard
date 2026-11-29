@@ -15,8 +15,9 @@ type Config struct {
 	SyncInterval  string   `json:"syncInterval,omitempty"`
 	FlushInterval string   `json:"flushInterval,omitempty"`
 	FailOpen      bool     `json:"failOpen,omitempty"`
-	TrustedHeader string   `json:"trustedHeader,omitempty"`
-	TrustedIPs    []string `json:"trustedIPs,omitempty"`
+	TrustedHeader    string   `json:"trustedHeader,omitempty"`
+	TrustedIPs       []string `json:"trustedIPs,omitempty"`
+	DisableURLProbes bool     `json:"disableURLProbes,omitempty"`
 }
 
 // CreateConfig returns the default plugin configuration.
@@ -31,12 +32,13 @@ func CreateConfig() *Config {
 
 // Bouncer is the Traefik HTTP middleware implementing Synapside Guard.
 type Bouncer struct {
-	next      http.Handler
-	name      string
-	extractor *IPExtractor
-	cache     *DecisionCache
-	telemetry *telemetryWorker
-	syncer    *syncWorker
+	next             http.Handler
+	name             string
+	extractor        *IPExtractor
+	cache            *DecisionCache
+	telemetry        *telemetryWorker
+	syncer           *syncWorker
+	disableURLProbes bool
 }
 
 // New creates a new Bouncer middleware instance and launches background workers.
@@ -78,12 +80,13 @@ func New(ctx context.Context, next http.Handler, cfg *Config, name string) (http
 	go sw.Run(ctx)
 
 	return &Bouncer{
-		next:      next,
-		name:      name,
-		extractor: extractor,
-		cache:     cache,
-		telemetry: tw,
-		syncer:    sw,
+		next:             next,
+		name:             name,
+		extractor:        extractor,
+		cache:            cache,
+		telemetry:        tw,
+		syncer:           sw,
+		disableURLProbes: cfg.DisableURLProbes,
 	}, nil
 }
 
@@ -111,6 +114,28 @@ func (b *Bouncer) ServeHTTP(rw http.ResponseWriter, req *http.Request) {
 			Status:  rule.StatusCode,
 			DurMs:   time.Since(start).Milliseconds(),
 			Blocked: true,
+		})
+		return
+	}
+
+	if !b.disableURLProbes && !b.cache.IsAllowlisted(ip, host) && isHighConfidenceProbe(req.URL.Path, req.URL.RawQuery) {
+		rw.Header().Set("X-Synapside-Guard", "blocked")
+		http.Error(rw, http.StatusText(http.StatusForbidden), http.StatusForbidden)
+
+		ipStr := ""
+		if hasIP {
+			ipStr = ip.String()
+		}
+		b.telemetry.Enqueue(RawEvent{
+			IP:       ipStr,
+			Host:     host,
+			Method:   req.Method,
+			Path:     req.URL.Path,
+			UA:       req.UserAgent(),
+			Status:   http.StatusForbidden,
+			DurMs:    time.Since(start).Milliseconds(),
+			Blocked:  true,
+			RuleHint: "bad_url_probe",
 		})
 		return
 	}

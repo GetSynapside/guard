@@ -68,6 +68,7 @@ func TestAnalyzerRulesAndAllowlistBarrier(t *testing.T) {
 		{RuleKey: "burst_404_scanner", Enabled: true, DryRun: false, Threshold: 10, WindowSec: 60, BanDurationSec: 3600, StatusCode: 403},
 		{RuleKey: "auth_bruteforce", Enabled: true, DryRun: true, Threshold: 5, WindowSec: 60, BanDurationSec: 3600, StatusCode: 429},
 		{RuleKey: "bad_user_agent", Enabled: true, DryRun: false, Threshold: 1, WindowSec: 60, BanDurationSec: 7200, StatusCode: 403},
+		{RuleKey: "bad_url_probe", Enabled: true, DryRun: false, Threshold: 1, WindowSec: 60, BanDurationSec: 7200, StatusCode: 403},
 	}
 	engine := NewEngine(decSvc, func(context.Context, string) ([]protocol.RuleItem, error) {
 		return rules, nil
@@ -84,11 +85,15 @@ func TestAnalyzerRulesAndAllowlistBarrier(t *testing.T) {
 			{IP: "203.0.113.20", Method: "GET", Path: "/wp-admin.php", UA: "curl/8.0", Status: 404, Count: 12},
 			// 4. Triggers auth_bruteforce in dry_run mode
 			{IP: "203.0.113.30", Method: "POST", Path: "/api/login", UA: "python-requests", Status: 401, Count: 6},
+			// 5. Triggers bad_url_probe from plugin local block -> consolidates ban
+			{IP: "203.0.113.40", Method: "GET", Path: "/.env", UA: "curl/8.0", Status: 403, Count: 1, Blocked: true, RuleHint: "bad_url_probe"},
+			// 6. Allowlisted IP with bad_url_probe -> MUST NOT be banned
+			{IP: "127.0.0.1", Method: "GET", Path: "/.env", UA: "curl/8.0", Status: 403, Count: 1, Blocked: true, RuleHint: "bad_url_probe"},
 		},
 	})
 
-	if len(repo.bans) != 3 {
-		t.Fatalf("expected 3 decisions (excluding allowlisted 127.0.0.1), got %d: %+v", len(repo.bans), repo.bans)
+	if len(repo.bans) != 4 {
+		t.Fatalf("expected 4 decisions (excluding allowlisted 127.0.0.1), got %d: %+v", len(repo.bans), repo.bans)
 	}
 	if repo.bans[0].TargetValue != "203.0.113.10" || repo.bans[0].Reason != "rule:bad_user_agent" || repo.bans[0].DryRun {
 		t.Fatalf("unexpected ban[0]: %+v", repo.bans[0])
@@ -98,5 +103,8 @@ func TestAnalyzerRulesAndAllowlistBarrier(t *testing.T) {
 	}
 	if repo.bans[2].TargetValue != "203.0.113.30" || repo.bans[2].Reason != "rule:auth_bruteforce" || !repo.bans[2].DryRun {
 		t.Fatalf("unexpected ban[2] (should be dry_run): %+v", repo.bans[2])
+	}
+	if repo.bans[3].TargetValue != "203.0.113.40" || repo.bans[3].Reason != "rule:bad_url_probe" || repo.bans[3].DryRun {
+		t.Fatalf("unexpected ban[3]: %+v", repo.bans[3])
 	}
 }
