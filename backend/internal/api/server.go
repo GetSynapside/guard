@@ -212,6 +212,19 @@ func (s *Server) handleSyncDecisions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if allowItems, allowErr := s.store.ListAllowlist(r.Context(), ident.TenantID); allowErr == nil {
+		entries := make([]protocol.AllowlistEntry, 0, len(allowItems))
+		for _, item := range allowItems {
+			entries = append(entries, protocol.AllowlistEntry{
+				TargetType: item.TargetType,
+				Target:     item.TargetValue,
+			})
+		}
+		resp.Allowlist = entries
+	} else {
+		s.logger.Warn("sync allowlist query failed", "err", allowErr)
+	}
+
 	s.recorder.IncSyncRequest(resp.Reset)
 	go s.store.TouchAgent(context.Background(), ident.AgentID, resp.NextCursor)
 	writeJSON(w, http.StatusOK, resp)

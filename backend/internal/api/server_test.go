@@ -36,7 +36,10 @@ func (stubStore) ListDecisions(context.Context, string, int) ([]protocol.Decisio
 	return nil, nil
 }
 func (stubStore) ListAllowlist(context.Context, string) ([]protocol.AllowlistItem, error) {
-	return nil, nil
+	return []protocol.AllowlistItem{
+		{ID: 1, Scope: "system", TargetType: "cidr", TargetValue: "127.0.0.0/8"},
+		{ID: 2, Scope: "tenant", TargetType: "ip", TargetValue: "198.51.100.99"},
+	}, nil
 }
 func (stubStore) AddAllowlist(context.Context, string, string, string, *string, string) (*protocol.AllowlistItem, error) {
 	return &protocol.AllowlistItem{}, nil
@@ -124,5 +127,21 @@ func TestAPIAuthGzipBombAndAdmin(t *testing.T) {
 	handler.ServeHTTP(recBan, reqBan)
 	if recBan.Code != http.StatusConflict {
 		t.Fatalf("expected 409 for allowlisted IP, got %d", recBan.Code)
+	}
+
+	// 5. GET /v1/decisions includes allowlist entries for plugin RAM sync
+	reqSync := httptest.NewRequest(http.MethodGet, "/v1/decisions?since=0&limit=100", nil)
+	reqSync.Header.Set("Authorization", "Bearer "+agentKey)
+	recSync := httptest.NewRecorder()
+	handler.ServeHTTP(recSync, reqSync)
+	if recSync.Code != http.StatusOK {
+		t.Fatalf("expected 200 on /v1/decisions, got %d", recSync.Code)
+	}
+	var syncResp protocol.DecisionsResponse
+	if err := json.NewDecoder(recSync.Body).Decode(&syncResp); err != nil {
+		t.Fatalf("decode /v1/decisions: %v", err)
+	}
+	if len(syncResp.Allowlist) != 2 {
+		t.Fatalf("expected 2 allowlist entries in /v1/decisions, got %d", len(syncResp.Allowlist))
 	}
 }
