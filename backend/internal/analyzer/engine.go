@@ -15,9 +15,20 @@ import (
 )
 
 var (
-	badUASignatures = []string{"sqlmap", "nikto", "nuclei", "masscan", "zgrab", "dirbuster", "gobuster", "acunetix"}
-	authPathHints   = []string{"/login", "/signin", "/auth", "/api/token", "/wp-login", "/admin/login"}
+	badUASignatures      = []string{"sqlmap", "nikto", "nuclei", "masscan", "zgrab", "dirbuster", "gobuster", "acunetix"}
+	authPathHints        = []string{"/login", "/signin", "/auth", "/api/token", "/wp-login", "/admin/login"}
+	defaultAIScraperBots = []string{
+		"gptbot", "oai-searchbot", "chatgpt-user",
+		"claudebot", "claude-web", "anthropic-ai",
+		"bytespider", "ccbot", "amazonbot",
+		"perplexitybot", "perplexity-user",
+	}
 )
+
+// GoodBotVerifier validates whether an IP + User-Agent belongs to a verified Good Bot.
+type GoodBotVerifier interface {
+	Verify(ctx context.Context, rawIP, ua string) (string, bool)
+}
 
 // RuleLoader loads tenant rules from storage.
 type RuleLoader func(ctx context.Context, tenantID string) ([]protocol.RuleItem, error)
@@ -35,11 +46,12 @@ type cachedRules struct {
 
 // Engine evaluates Layer-1 real-time rules against incoming aggregated batches.
 type Engine struct {
-	store     *ShardedWindowStore
-	emitter   BanEmitter
-	loadRules RuleLoader
-	recorder  metrics.Recorder
-	logger    *slog.Logger
+	store       *ShardedWindowStore
+	emitter     BanEmitter
+	loadRules   RuleLoader
+	botVerifier GoodBotVerifier
+	recorder    metrics.Recorder
+	logger      *slog.Logger
 
 	mu        sync.RWMutex
 	ruleCache map[string]cachedRules
@@ -57,6 +69,11 @@ func NewEngine(emitter BanEmitter, loadRules RuleLoader, recorder metrics.Record
 		logger:    logger,
 		ruleCache: make(map[string]cachedRules),
 	}
+}
+
+// SetBotVerifier attaches an anti-spoofing Good Bot verifier to the Layer-1 engine.
+func (e *Engine) SetBotVerifier(v GoodBotVerifier) {
+	e.botVerifier = v
 }
 
 // StartEvictionLoop periodically purges expired in-memory windows.
@@ -89,6 +106,11 @@ func (e *Engine) AnalyzeBatch(ctx context.Context, tenantID string, batch protoc
 	}
 
 	now := time.Now()
+	goodBotsProtected := true
+	if gbp, ok := rules["good_bots_protection"]; ok {
+		goodBotsProtected = gbp.Enabled
+	}
+
 	for _, ev := range batch.Events {
 		if ev.IP == "" {
 			continue
@@ -101,11 +123,11 @@ func (e *Engine) AnalyzeBatch(ctx context.Context, tenantID string, batch protoc
 		if ev.RuleHint == "bad_url_probe" {
 			if r, ok := rules["bad_url_probe"]; ok && r.Enabled && matchesRuleScope(ev, r.Config) {
 				if r.Threshold <= 1 || count >= r.Threshold {
-					e.trigger(ctx, tenantID, ev.IP, r)
+					e.trigger(ctx, tenantID, ev.IP, ev.UA, r, goodBotsProtected)
 				} else {
 					snap := e.store.Record(scopeKey(tenantID, r.RuleKey, ev.IP), ev.Path, ev.Status, count, false, ruleWindow(r), now)
 					if snap.TotalReqs >= r.Threshold {
-						e.trigger(ctx, tenantID, ev.IP, r)
+						e.trigger(ctx, tenantID, ev.IP, ev.UA, r, goodBotsProtected)
 					}
 				}
 			}
@@ -124,7 +146,7 @@ func (e *Engine) AnalyzeBatch(ctx context.Context, tenantID string, batch protoc
 				}
 				snap := e.store.Record(scopeKey(tenantID, cr.RuleKey, ev.IP), ev.Path, ev.Status, count, false, ruleWindow(cr), now)
 				if snap.TotalReqs >= cr.Threshold {
-					e.trigger(ctx, tenantID, ev.IP, cr)
+					e.trigger(ctx, tenantID, ev.IP, ev.UA, cr, goodBotsProtected)
 					triggered = true
 					break
 				}
@@ -133,7 +155,7 @@ func (e *Engine) AnalyzeBatch(ctx context.Context, tenantID string, batch protoc
 				if r, ok := rules["high_rate_ip"]; ok && r.Enabled && matchesRuleScope(ev, r.Config) {
 					snap := e.store.Record(scopeKey(tenantID, r.RuleKey, ev.IP), ev.Path, ev.Status, count, false, ruleWindow(r), now)
 					if snap.TotalReqs >= r.Threshold {
-						e.trigger(ctx, tenantID, ev.IP, r)
+						e.trigger(ctx, tenantID, ev.IP, ev.UA, r, goodBotsProtected)
 					}
 				}
 			}
@@ -146,7 +168,34 @@ func (e *Engine) AnalyzeBatch(ctx context.Context, tenantID string, batch protoc
 
 		// 1. Bad User-Agent signature (immediate match)
 		if r, ok := rules["bad_user_agent"]; ok && r.Enabled && matchesRuleScope(ev, r.Config) && matchesBadUA(ev.UA) {
-			e.trigger(ctx, tenantID, ev.IP, r)
+			e.trigger(ctx, tenantID, ev.IP, ev.UA, r, goodBotsProtected)
+			continue
+		}
+
+		// 1b. AI Scrapers governance (ban / rate_limit / dry_run)
+		if r, ok := rules["ai_scraper"]; ok && r.Enabled && matchesRuleScope(ev, r.Config) && matchesAIScraper(ev.UA, r.Config.Bots) {
+			actionMode := strings.ToLower(strings.TrimSpace(r.Config.ActionMode))
+			if r.DryRun || actionMode == "dry_run" {
+				dryRule := r
+				dryRule.DryRun = true
+				e.trigger(ctx, tenantID, ev.IP, ev.UA, dryRule, goodBotsProtected)
+				continue
+			}
+			if actionMode == "rate_limit" {
+				snap := e.store.Record(scopeKey(tenantID, r.RuleKey, ev.IP), ev.Path, ev.Status, count, false, ruleWindow(r), now)
+				if snap.TotalReqs >= r.Threshold {
+					rlRule := r
+					rlRule.StatusCode = 429
+					e.trigger(ctx, tenantID, ev.IP, ev.UA, rlRule, goodBotsProtected)
+				}
+				continue
+			}
+			// Default / "ban"
+			banRule := r
+			if banRule.StatusCode != 429 {
+				banRule.StatusCode = 403
+			}
+			e.trigger(ctx, tenantID, ev.IP, ev.UA, banRule, goodBotsProtected)
 			continue
 		}
 
@@ -161,7 +210,7 @@ func (e *Engine) AnalyzeBatch(ctx context.Context, tenantID string, batch protoc
 				if ev.Status == 404 {
 					snap := e.store.Record(scopeKey(tenantID, cr.RuleKey, ev.IP), ev.Path, ev.Status, count, false, ruleWindow(cr), now)
 					if snap.Status404 >= cr.Threshold {
-						e.trigger(ctx, tenantID, ev.IP, cr)
+						e.trigger(ctx, tenantID, ev.IP, ev.UA, cr, goodBotsProtected)
 						customMatched = true
 					}
 				}
@@ -170,14 +219,14 @@ func (e *Engine) AnalyzeBatch(ctx context.Context, tenantID string, batch protoc
 				if isAuth && (ev.Status == 401 || ev.Status == 403) {
 					snap := e.store.Record(scopeKey(tenantID, cr.RuleKey, ev.IP), ev.Path, ev.Status, count, true, ruleWindow(cr), now)
 					if snap.AuthFails >= cr.Threshold {
-						e.trigger(ctx, tenantID, ev.IP, cr)
+						e.trigger(ctx, tenantID, ev.IP, ev.UA, cr, goodBotsProtected)
 						customMatched = true
 					}
 				}
 			default: // "rate"
 				snap := e.store.Record(scopeKey(tenantID, cr.RuleKey, ev.IP), ev.Path, ev.Status, count, false, ruleWindow(cr), now)
 				if snap.TotalReqs >= cr.Threshold {
-					e.trigger(ctx, tenantID, ev.IP, cr)
+					e.trigger(ctx, tenantID, ev.IP, ev.UA, cr, goodBotsProtected)
 					customMatched = true
 				}
 			}
@@ -193,7 +242,7 @@ func (e *Engine) AnalyzeBatch(ctx context.Context, tenantID string, batch protoc
 		if r, ok := rules["burst_404_scanner"]; ok && r.Enabled && ev.Status == 404 && matchesRuleScope(ev, r.Config) {
 			snap := e.store.Record(scopeKey(tenantID, r.RuleKey, ev.IP), ev.Path, ev.Status, count, false, ruleWindow(r), now)
 			if snap.Status404 >= r.Threshold {
-				e.trigger(ctx, tenantID, ev.IP, r)
+				e.trigger(ctx, tenantID, ev.IP, ev.UA, r, goodBotsProtected)
 				continue
 			}
 		}
@@ -204,7 +253,7 @@ func (e *Engine) AnalyzeBatch(ctx context.Context, tenantID string, batch protoc
 			if isAuth {
 				snap := e.store.Record(scopeKey(tenantID, r.RuleKey, ev.IP), ev.Path, ev.Status, count, true, ruleWindow(r), now)
 				if snap.AuthFails >= r.Threshold {
-					e.trigger(ctx, tenantID, ev.IP, r)
+					e.trigger(ctx, tenantID, ev.IP, ev.UA, r, goodBotsProtected)
 					continue
 				}
 			}
@@ -214,14 +263,20 @@ func (e *Engine) AnalyzeBatch(ctx context.Context, tenantID string, batch protoc
 		if r, ok := rules["high_rate_ip"]; ok && r.Enabled && matchesRuleScope(ev, r.Config) {
 			snap := e.store.Record(scopeKey(tenantID, r.RuleKey, ev.IP), ev.Path, ev.Status, count, false, ruleWindow(r), now)
 			if snap.TotalReqs >= r.Threshold {
-				e.trigger(ctx, tenantID, ev.IP, r)
+				e.trigger(ctx, tenantID, ev.IP, ev.UA, r, goodBotsProtected)
 				continue
 			}
 		}
 	}
 }
 
-func (e *Engine) trigger(ctx context.Context, tenantID, ip string, rule protocol.RuleItem) {
+func (e *Engine) trigger(ctx context.Context, tenantID, ip, ua string, rule protocol.RuleItem, goodBotsProtected bool) {
+	if goodBotsProtected && e.botVerifier != nil {
+		if provider, ok := e.botVerifier.Verify(ctx, ip, ua); ok {
+			e.logger.Info("good_bot_protected", "provider", provider, "rule", rule.RuleKey, "ip", ip)
+			return
+		}
+	}
 	reason := "rule:" + rule.RuleKey
 	_, err := e.emitter.UpsertBan(ctx, tenantID, "ip", ip, rule.StatusCode, reason, rule.DryRun, rule.BanDurationSec)
 	if err != nil {
@@ -377,6 +432,24 @@ func matchesBadUA(ua string) bool {
 	low := strings.ToLower(ua)
 	for _, sig := range badUASignatures {
 		if strings.Contains(low, sig) {
+			return true
+		}
+	}
+	return false
+}
+
+func matchesAIScraper(ua string, customBots []string) bool {
+	if ua == "" {
+		return false
+	}
+	low := strings.ToLower(ua)
+	bots := defaultAIScraperBots
+	if len(customBots) > 0 {
+		bots = customBots
+	}
+	for _, sig := range bots {
+		s := strings.ToLower(strings.TrimSpace(sig))
+		if s != "" && strings.Contains(low, s) {
 			return true
 		}
 	}

@@ -13,6 +13,7 @@ import (
 	"github.com/getSynapside/guard/backend/internal/analyzer"
 	"github.com/getSynapside/guard/backend/internal/api"
 	"github.com/getSynapside/guard/backend/internal/auth"
+	"github.com/getSynapside/guard/backend/internal/botverify"
 	"github.com/getSynapside/guard/backend/internal/config"
 	"github.com/getSynapside/guard/backend/internal/decisions"
 	"github.com/getSynapside/guard/backend/internal/ingest"
@@ -75,7 +76,12 @@ func main() {
 	}
 
 	decisionsSvc := decisions.NewService(store, logger)
+	botVerifier := botverify.NewVerifier(logger)
+	if cfg.GoodBotsRefreshEnabled {
+		go botVerifier.StartRefreshLoop(ctx, cfg.GoodBotsRefreshInterval)
+	}
 	engine := analyzer.NewEngine(decisionsSvc, store.ListRules, rec, logger)
+	engine.SetBotVerifier(botVerifier)
 	go engine.StartEvictionLoop(ctx)
 
 	var slowAnalyzer analyzer.SlowAnalyzer = analyzer.NoopSlowAnalyzer{}

@@ -36,6 +36,19 @@ class RulesController < ApplicationController
     attrs[:description] = params[:description].to_s.strip if params.key?(:description)
     attrs[:config] = build_rule_config if params[:include_config] == "1"
 
+    if params[:action_mode].present?
+      case params[:action_mode].to_s.strip
+      when "dry_run"
+        attrs[:dry_run] = true
+      when "rate_limit"
+        attrs[:dry_run] = false
+        attrs[:status_code] = 429
+      when "ban"
+        attrs[:dry_run] = false
+        attrs[:status_code] = 403
+      end
+    end
+
     guard_api.update_rule(params[:id], attrs)
     redirect_to rules_path, notice: "Rule updated."
   rescue GuardApiClient::Error => e
@@ -61,7 +74,10 @@ class RulesController < ApplicationController
       local_burst_window_sec: params[:local_burst_window_sec].to_i
     }
     cfg[:rule_mode] = params[:rule_mode].to_s.strip if params[:rule_mode].present?
-    cfg[:action_mode] = params[:action_mode].to_s.strip if params[:action_mode].present?
+    if params[:action_mode].present?
+      mode = params[:action_mode].to_s.strip
+      cfg[:action_mode] = mode
+    end
     cfg[:bots] = parse_csv_list(params[:bots]) if params.key?(:bots)
     cfg
   end

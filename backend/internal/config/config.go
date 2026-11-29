@@ -28,8 +28,10 @@ type Config struct {
 	SlowAnalyzerInterval  time.Duration
 	SlowAnalyzerWindow    time.Duration
 	SlowMinDistinctIPs    int
-	SlowMinSuspiciousReqs int
-	GlobalMinTenants      int
+	SlowMinSuspiciousReqs   int
+	GlobalMinTenants        int
+	GoodBotsRefreshEnabled  bool
+	GoodBotsRefreshInterval time.Duration
 }
 
 func Load(logger *slog.Logger) (*Config, error) {
@@ -108,6 +110,14 @@ func Load(logger *slog.Logger) (*Config, error) {
 		}
 	}
 
+	goodBotsRefresh := false
+	if raw := strings.TrimSpace(os.Getenv("GOOD_BOTS_REFRESH_ENABLED")); raw != "" {
+		if b, err := strconv.ParseBool(raw); err == nil {
+			goodBotsRefresh = b
+		}
+	}
+	goodBotsInterval := parseDurationEnv("GOOD_BOTS_REFRESH_INTERVAL", 6*time.Hour, 15*time.Minute, 7*24*time.Hour)
+
 	return &Config{
 		AppMode:           mode,
 		ListenAddr:        listenAddr,
@@ -120,16 +130,18 @@ func Load(logger *slog.Logger) (*Config, error) {
 			ClientKeyPath:  strings.TrimSpace(os.Getenv("DB_SSL_KEY")),
 			RequireMTLS:    requireMTLS,
 		},
-		AdminAPIKey:           adminKey,
-		BootstrapAgentKey:     bootstrapKey,
-		RetentionDays:         retention,
-		MaxDecompressed:       2 << 20, // 2 MB gzip bomb protection
-		SlowAnalyzerEnabled:   slowEnabled,
-		SlowAnalyzerInterval:  slowInterval,
-		SlowAnalyzerWindow:    slowWindow,
-		SlowMinDistinctIPs:    slowMinIPs,
-		SlowMinSuspiciousReqs: slowMinReqs,
-		GlobalMinTenants:      globalMinTenants,
+		AdminAPIKey:             adminKey,
+		BootstrapAgentKey:       bootstrapKey,
+		RetentionDays:           retention,
+		MaxDecompressed:         2 << 20, // 2 MB gzip bomb protection
+		SlowAnalyzerEnabled:     slowEnabled,
+		SlowAnalyzerInterval:    slowInterval,
+		SlowAnalyzerWindow:      slowWindow,
+		SlowMinDistinctIPs:      slowMinIPs,
+		SlowMinSuspiciousReqs:   slowMinReqs,
+		GlobalMinTenants:        globalMinTenants,
+		GoodBotsRefreshEnabled:  goodBotsRefresh,
+		GoodBotsRefreshInterval: goodBotsInterval,
 	}, nil
 }
 
