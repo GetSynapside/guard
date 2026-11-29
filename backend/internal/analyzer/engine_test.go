@@ -174,3 +174,85 @@ func TestScopedRouteRulesAndStaticExclusions(t *testing.T) {
 		t.Fatalf("unexpected scoped ban: %+v", repo.bans[0])
 	}
 }
+
+type stubGoodBotVerifier struct {
+	verified map[string]string
+}
+
+func (s stubGoodBotVerifier) Verify(_ context.Context, rawIP, _ string) (string, bool) {
+	p, ok := s.verified[rawIP]
+	return p, ok
+}
+
+func TestGoodBotsProtectionAndAIScrapersGovernance(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	repo := &fakeDecisionRepo{allowlisted: map[string]bool{}}
+	decSvc := decisions.NewService(repo, logger)
+
+	// 1. Verify Good Bot protection blocks auto-ban for verified Googlebot/Stripe, but bans spoofed Googlebot
+	rules := []protocol.RuleItem{
+		{RuleKey: "good_bots_protection", Enabled: true},
+		{RuleKey: "burst_404_scanner", Enabled: true, Threshold: 5, WindowSec: 60, BanDurationSec: 3600, StatusCode: 403},
+		{
+			RuleKey:        "ai_scraper",
+			Enabled:        true,
+			DryRun:         false,
+			Threshold:      3,
+			WindowSec:      60,
+			BanDurationSec: 86400,
+			StatusCode:     403,
+			Config: protocol.RuleConfig{
+				RuleMode:   "ai_scraper",
+				ActionMode: "rate_limit",
+			},
+		},
+	}
+
+	engine := NewEngine(decSvc, func(context.Context, string) ([]protocol.RuleItem, error) {
+		return rules, nil
+	}, metrics.NoopRecorder{}, logger)
+	engine.SetBotVerifier(stubGoodBotVerifier{
+		verified: map[string]string{
+			"66.249.66.1":    "googlebot",
+			"54.187.205.235": "stripe",
+		},
+	})
+
+	ctx := context.Background()
+	engine.AnalyzeBatch(ctx, "tenant-1", protocol.EventBatch{
+		Events: []protocol.AggregatedEvent{
+			// Verified Googlebot hitting 404s -> MUST be protected
+			{IP: "66.249.66.1", Method: "GET", Path: "/old-link", UA: "Googlebot/2.1", Status: 404, Count: 20},
+			// Verified Stripe webhook -> MUST be protected
+			{IP: "54.187.205.235", Method: "POST", Path: "/webhooks/stripe", UA: "Stripe/1.0", Status: 404, Count: 20},
+			// Spoofed Googlebot from attacker IP -> MUST be banned
+			{IP: "203.0.113.70", Method: "GET", Path: "/wp-login.php", UA: "Googlebot/2.1", Status: 404, Count: 10},
+			// AI scraper below rate_limit threshold (2 < 3) -> NOT banned yet
+			{IP: "203.0.113.71", Method: "GET", Path: "/docs", UA: "ClaudeBot/1.0", Status: 200, Count: 2},
+			// AI scraper exceeds rate_limit threshold (2 + 2 >= 3) -> 429 ban
+			{IP: "203.0.113.71", Method: "GET", Path: "/docs2", UA: "ClaudeBot/1.0", Status: 200, Count: 2},
+		},
+	})
+
+	if len(repo.bans) != 2 {
+		t.Fatalf("expected 2 bans (spoofed bot + rate-limited ClaudeBot), got %d: %+v", len(repo.bans), repo.bans)
+	}
+	if repo.bans[0].TargetValue != "203.0.113.70" || repo.bans[0].Reason != "rule:burst_404_scanner" {
+		t.Fatalf("unexpected ban[0]: %+v", repo.bans[0])
+	}
+	if repo.bans[1].TargetValue != "203.0.113.71" || repo.bans[1].Reason != "rule:ai_scraper" || repo.bans[1].StatusCode != 429 {
+		t.Fatalf("unexpected ban[1]: %+v", repo.bans[1])
+	}
+
+	// 2. Verify ai_scraper in immediate "ban" mode
+	rules[2].Config.ActionMode = "ban"
+	engine.InvalidateRules("tenant-1")
+	engine.AnalyzeBatch(ctx, "tenant-1", protocol.EventBatch{
+		Events: []protocol.AggregatedEvent{
+			{IP: "203.0.113.72", Method: "GET", Path: "/", UA: "Bytespider", Status: 200, Count: 1},
+		},
+	})
+	if len(repo.bans) != 3 || repo.bans[2].StatusCode != 403 || repo.bans[2].DryRun {
+		t.Fatalf("expected immediate 403 ban for Bytespider, got %+v", repo.bans)
+	}
+}

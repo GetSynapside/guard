@@ -112,47 +112,75 @@
           <%= f.hidden_field :include_config, value: "1" %>
           <%= f.hidden_field :rule_mode, value: cfg["rule_mode"] if cfg["rule_mode"].present? %>
 
-          <div class="grid grid-cols-2 sm:grid-cols-3 gap-3">
-            <div>
-              <label class="label text-xs">Threshold</label>
-              <%= f.number_field :threshold, value: rule["threshold"], min: 1, class: "input input-sm w-full" %>
+          <% if rule["rule_key"] == "good_bots_protection" %>
+            <div class="rounded-box bg-base-200 p-3 text-xs text-base-content/80 space-y-1">
+              <div class="font-semibold">Verified Providers Protected:</div>
+              <div>Googlebot (FCrDNS + CIDRs), Bingbot (FCrDNS + CIDRs), Stripe Webhooks (Official CIDRs), GitHub Hookshot (Official CIDRs).</div>
+            </div>
+          <% elsif rule["rule_key"] == "ai_scraper" %>
+            <% current_action = rule["dry_run"] ? "dry_run" : (cfg["action_mode"].presence || (rule["status_code"].to_i == 429 ? "rate_limit" : "ban")) %>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label class="label text-xs">AI Crawler Action</label>
+                <%= f.select :action_mode, [["Dry-Run (Shadow)", "dry_run"], ["Rate Limit (429)", "rate_limit"], ["Ban Immediately (403)", "ban"]], { selected: current_action }, class: "select select-sm w-full" %>
+              </div>
+              <div>
+                <label class="label text-xs">Rate Threshold</label>
+                <%= f.number_field :threshold, value: rule["threshold"], min: 1, class: "input input-sm w-full" %>
+              </div>
+              <div>
+                <label class="label text-xs">Window (sec)</label>
+                <%= f.number_field :window_sec, value: rule["window_sec"], min: 1, class: "input input-sm w-full" %>
+              </div>
             </div>
             <div>
-              <label class="label text-xs">Window (sec)</label>
-              <%= f.number_field :window_sec, value: rule["window_sec"], min: 1, class: "input input-sm w-full" %>
+              <label class="label text-xs">Managed AI Scraper Signatures (comma-separated)</label>
+              <%= f.text_field :bots, value: Array(cfg["bots"]).join(", "), placeholder: "GPTBot, ClaudeBot, Bytespider, CCBot, Amazonbot, PerplexityBot", class: "input input-xs w-full font-mono" %>
             </div>
-            <div>
-              <label class="label text-xs">Ban Duration (sec)</label>
-              <%= f.number_field :ban_duration_sec, value: rule["ban_duration_sec"], min: 0, class: "input input-sm w-full" %>
+            <%= f.hidden_field :ban_duration_sec, value: rule["ban_duration_sec"] %>
+          <% else %>
+            <div class="grid grid-cols-2 sm:grid-cols-3 gap-3">
+              <div>
+                <label class="label text-xs">Threshold</label>
+                <%= f.number_field :threshold, value: rule["threshold"], min: 1, class: "input input-sm w-full" %>
+              </div>
+              <div>
+                <label class="label text-xs">Window (sec)</label>
+                <%= f.number_field :window_sec, value: rule["window_sec"], min: 1, class: "input input-sm w-full" %>
+              </div>
+              <div>
+                <label class="label text-xs">Ban Duration (sec)</label>
+                <%= f.number_field :ban_duration_sec, value: rule["ban_duration_sec"], min: 0, class: "input input-sm w-full" %>
+              </div>
             </div>
-          </div>
 
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label class="label text-xs">Hosts</label>
-              <%= f.text_field :hosts, value: Array(cfg["hosts"]).join(", "), placeholder: "all hosts", class: "input input-xs w-full font-mono" %>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label class="label text-xs">Hosts</label>
+                <%= f.text_field :hosts, value: Array(cfg["hosts"]).join(", "), placeholder: "all hosts", class: "input input-xs w-full font-mono" %>
+              </div>
+              <div>
+                <label class="label text-xs">Methods</label>
+                <%= f.text_field :methods, value: Array(cfg["methods"]).join(", "), placeholder: "all methods", class: "input input-xs w-full font-mono" %>
+              </div>
+              <div>
+                <label class="label text-xs">Path Prefixes</label>
+                <%= f.text_field :path_prefixes, value: Array(cfg["path_prefixes"]).join(", "), placeholder: "/api/", class: "input input-xs w-full font-mono" %>
+              </div>
+              <div>
+                <label class="label text-xs">Exclude Prefixes</label>
+                <%= f.text_field :exclude_path_prefixes, value: Array(cfg["exclude_path_prefixes"]).join(", "), placeholder: "/assets/", class: "input input-xs w-full font-mono" %>
+              </div>
+              <div>
+                <label class="label text-xs">Edge Burst Limit (0 = default)</label>
+                <%= f.number_field :local_burst_limit, value: cfg["local_burst_limit"].to_i, min: 0, class: "input input-xs w-full" %>
+              </div>
+              <div>
+                <label class="label text-xs">Edge Burst Window (sec)</label>
+                <%= f.number_field :local_burst_window_sec, value: (cfg["local_burst_window_sec"].to_i > 0 ? cfg["local_burst_window_sec"].to_i : 5), min: 1, class: "input input-xs w-full" %>
+              </div>
             </div>
-            <div>
-              <label class="label text-xs">Methods</label>
-              <%= f.text_field :methods, value: Array(cfg["methods"]).join(", "), placeholder: "all methods", class: "input input-xs w-full font-mono" %>
-            </div>
-            <div>
-              <label class="label text-xs">Path Prefixes</label>
-              <%= f.text_field :path_prefixes, value: Array(cfg["path_prefixes"]).join(", "), placeholder: "/api/", class: "input input-xs w-full font-mono" %>
-            </div>
-            <div>
-              <label class="label text-xs">Exclude Prefixes</label>
-              <%= f.text_field :exclude_path_prefixes, value: Array(cfg["exclude_path_prefixes"]).join(", "), placeholder: "/assets/", class: "input input-xs w-full font-mono" %>
-            </div>
-            <div>
-              <label class="label text-xs">Edge Burst Limit (0 = default)</label>
-              <%= f.number_field :local_burst_limit, value: cfg["local_burst_limit"].to_i, min: 0, class: "input input-xs w-full" %>
-            </div>
-            <div>
-              <label class="label text-xs">Edge Burst Window (sec)</label>
-              <%= f.number_field :local_burst_window_sec, value: (cfg["local_burst_window_sec"].to_i > 0 ? cfg["local_burst_window_sec"].to_i : 5), min: 1, class: "input input-xs w-full" %>
-            </div>
-          </div>
+          <% end %>
 
           <div class="flex flex-wrap items-center justify-between gap-4 pt-1">
             <div class="flex items-center gap-4">

@@ -149,26 +149,30 @@ func (s *Store) BootstrapSelfHosted(ctx context.Context, bootstrapAgentKey strin
 
 	defaultRules := []struct {
 		key         string
+		desc        string
 		dryRun      bool
 		threshold   int
 		windowSec   int
 		banDuration int
 		statusCode  int
+		configJSON  string
 	}{
-		{"burst_404_scanner", false, 15, 60, 3600, 403},
-		{"auth_bruteforce", false, 10, 60, 3600, 429},
-		{"high_rate_ip", false, 120, 60, 1800, 429},
-		{"bad_user_agent", false, 1, 60, 7200, 403},
-		{"bad_url_probe", false, 1, 60, 7200, 403},
-		{"layer2_subnet_24", false, 30, 1800, 3600, 403},
+		{"burst_404_scanner", "Detecta varredura rápida de 404 por IP", false, 15, 60, 3600, 403, `{}`},
+		{"auth_bruteforce", "Protege endpoints de autenticação contra brute-force", false, 10, 60, 3600, 429, `{}`},
+		{"high_rate_ip", "Limite global de requisições por IP na janela", false, 120, 60, 1800, 429, `{}`},
+		{"bad_user_agent", "Bloqueia assinaturas conhecidas de scanners ofensivos", false, 1, 60, 7200, 403, `{}`},
+		{"bad_url_probe", "Consolida bloqueio de probes críticos (/.env, /.git/, traversal, JNDI)", false, 1, 60, 7200, 403, `{}`},
+		{"layer2_subnet_24", "Agregação SQL periódica por sub-rede /24 (Camada 2)", false, 30, 1800, 3600, 403, `{}`},
+		{"good_bots_protection", "Protege Googlebot, Bingbot, Stripe e GitHub verificados (FCrDNS + CIDRs oficiais) contra bans automáticos", false, 1, 60, 0, 403, `{}`},
+		{"ai_scraper", "Governança de crawlers e scrapers de IA (GPTBot, ClaudeBot, Bytespider, CCBot, Amazonbot, PerplexityBot)", true, 20, 60, 86400, 403, `{"rule_mode":"ai_scraper","action_mode":"dry_run","bots":["GPTBot","OAI-SearchBot","ChatGPT-User","ClaudeBot","Claude-Web","anthropic-ai","Bytespider","CCBot","Amazonbot","PerplexityBot","Perplexity-User"]}`},
 	}
 
 	for _, r := range defaultRules {
 		_, err := s.Pool.Exec(ctx, `
-			INSERT INTO rules (tenant_id, rule_key, enabled, dry_run, threshold, window_sec, ban_duration_sec, status_code)
-			VALUES ($1::uuid, $2, TRUE, $3, $4, $5, $6, $7)
+			INSERT INTO rules (tenant_id, rule_key, description, enabled, dry_run, threshold, window_sec, ban_duration_sec, status_code, config_json)
+			VALUES ($1::uuid, $2, $3, TRUE, $4, $5, $6, $7, $8, $9::jsonb)
 			ON CONFLICT (tenant_id, rule_key) DO NOTHING
-		`, tenantID, r.key, r.dryRun, r.threshold, r.windowSec, r.banDuration, r.statusCode)
+		`, tenantID, r.key, r.desc, r.dryRun, r.threshold, r.windowSec, r.banDuration, r.statusCode, r.configJSON)
 		if err != nil {
 			return "", fmt.Errorf("seed rule %s: %w", r.key, err)
 		}
