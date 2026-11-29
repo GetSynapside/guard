@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/getSynapside/guard/backend/internal/alerts"
 	"github.com/getSynapside/guard/backend/internal/analyzer"
 	"github.com/getSynapside/guard/backend/internal/auth"
 	"github.com/getSynapside/guard/backend/internal/decisions"
@@ -57,9 +58,20 @@ type cachedPolicies struct {
 	expiresAt time.Time
 }
 
+// AlertManagerStore abstracts CRUD and dispatch lookup for tenant alert channels.
+type AlertManagerStore interface {
+	ListAlertChannels(ctx context.Context, tenantID string) ([]protocol.AlertChannelItem, error)
+	CreateAlertChannel(ctx context.Context, tenantID string, req protocol.CreateAlertChannelRequest) (*protocol.AlertChannelItem, error)
+	UpdateAlertChannel(ctx context.Context, tenantID, channelID string, req protocol.UpdateAlertChannelRequest) (*protocol.AlertChannelItem, error)
+	DeleteAlertChannel(ctx context.Context, tenantID, channelID string) error
+	GetAlertChannelForSend(ctx context.Context, tenantID, channelID string) (*alerts.ChannelRecord, error)
+}
+
 // Server exposes the Synapside Guard HTTP API (agent v1 + admin v1 + healthchecks).
 type Server struct {
 	store           BackendStore
+	alertStore      AlertManagerStore
+	alertNotifier   *alerts.Notifier
 	auth            *auth.Authenticator
 	pipeline        *ingest.Pipeline
 	decisionsSvc    *decisions.Service
@@ -108,6 +120,12 @@ func NewServer(
 	}
 }
 
+// SetAlertManager attaches alert channel CRUD storage and async notifier.
+func (s *Server) SetAlertManager(store AlertManagerStore, notifier *alerts.Notifier) {
+	s.alertStore = store
+	s.alertNotifier = notifier
+}
+
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 
@@ -134,6 +152,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /v1/admin/allowlist/{id}", s.requireAdmin(s.handleAdminDeleteAllowlist))
 	mux.HandleFunc("GET /v1/admin/agents", s.requireAdmin(s.handleAdminListAgents))
 	mux.HandleFunc("POST /v1/admin/agents", s.requireAdmin(s.handleAdminCreateAgent))
+	mux.HandleFunc("GET /v1/admin/alerts", s.requireAdmin(s.handleAdminListAlerts))
+	mux.HandleFunc("POST /v1/admin/alerts", s.requireAdmin(s.handleAdminCreateAlert))
+	mux.HandleFunc("PATCH /v1/admin/alerts/{id}", s.requireAdmin(s.handleAdminUpdateAlert))
+	mux.HandleFunc("DELETE /v1/admin/alerts/{id}", s.requireAdmin(s.handleAdminDeleteAlert))
+	mux.HandleFunc("POST /v1/admin/alerts/{id}/test", s.requireAdmin(s.handleAdminTestAlert))
 
 	return s.securityHeaders(mux)
 }
@@ -517,6 +540,126 @@ func (s *Server) handleAdminCreateAgent(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	writeJSON(w, http.StatusCreated, resp)
+}
+
+func (s *Server) handleAdminListAlerts(w http.ResponseWriter, r *http.Request) {
+	if s.alertStore == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"alerts": []protocol.AlertChannelItem{}})
+		return
+	}
+	items, err := s.alertStore.ListAlertChannels(r.Context(), s.tenantForAdmin(r))
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to load alert channels")
+		return
+	}
+	if items == nil {
+		items = []protocol.AlertChannelItem{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"alerts": items})
+}
+
+func (s *Server) handleAdminCreateAlert(w http.ResponseWriter, r *http.Request) {
+	if s.alertStore == nil {
+		writeError(w, http.StatusServiceUnavailable, "alerting not configured")
+		return
+	}
+	var req protocol.CreateAlertChannelRequest
+	if err := decodeJSONBody(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	tenantID := s.tenantForAdmin(r)
+	item, err := s.alertStore.CreateAlertChannel(r.Context(), tenantID, req)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if s.alertNotifier != nil {
+		s.alertNotifier.InvalidateTenant(tenantID)
+	}
+	writeJSON(w, http.StatusCreated, item)
+}
+
+func (s *Server) handleAdminUpdateAlert(w http.ResponseWriter, r *http.Request) {
+	if s.alertStore == nil {
+		writeError(w, http.StatusServiceUnavailable, "alerting not configured")
+		return
+	}
+	id := strings.TrimSpace(r.PathValue("id"))
+	if id == "" {
+		writeError(w, http.StatusBadRequest, "invalid alert channel id")
+		return
+	}
+	var req protocol.UpdateAlertChannelRequest
+	if err := decodeJSONBody(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	tenantID := s.tenantForAdmin(r)
+	item, err := s.alertStore.UpdateAlertChannel(r.Context(), tenantID, id, req)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "alert channel not found")
+			return
+		}
+		writeError(w, http.StatusBadRequest, "failed to update alert channel")
+		return
+	}
+	if s.alertNotifier != nil {
+		s.alertNotifier.InvalidateTenant(tenantID)
+	}
+	writeJSON(w, http.StatusOK, item)
+}
+
+func (s *Server) handleAdminDeleteAlert(w http.ResponseWriter, r *http.Request) {
+	if s.alertStore == nil {
+		writeError(w, http.StatusServiceUnavailable, "alerting not configured")
+		return
+	}
+	id := strings.TrimSpace(r.PathValue("id"))
+	if id == "" {
+		writeError(w, http.StatusBadRequest, "invalid alert channel id")
+		return
+	}
+	tenantID := s.tenantForAdmin(r)
+	if err := s.alertStore.DeleteAlertChannel(r.Context(), tenantID, id); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "alert channel not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "failed to delete alert channel")
+		return
+	}
+	if s.alertNotifier != nil {
+		s.alertNotifier.InvalidateTenant(tenantID)
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
+}
+
+func (s *Server) handleAdminTestAlert(w http.ResponseWriter, r *http.Request) {
+	if s.alertStore == nil || s.alertNotifier == nil {
+		writeError(w, http.StatusServiceUnavailable, "alerting not configured")
+		return
+	}
+	id := strings.TrimSpace(r.PathValue("id"))
+	if id == "" {
+		writeError(w, http.StatusBadRequest, "invalid alert channel id")
+		return
+	}
+	ch, err := s.alertStore.GetAlertChannelForSend(r.Context(), s.tenantForAdmin(r), id)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "alert channel not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "failed to load alert channel")
+		return
+	}
+	if err := s.alertNotifier.SendTest(r.Context(), *ch); err != nil {
+		writeError(w, http.StatusBadGateway, "test alert delivery failed")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"sent": true})
 }
 
 func (s *Server) getSyncedAllowlist(ctx context.Context, tenantID string) ([]protocol.AllowlistEntry, string, error) {

@@ -10,6 +10,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/getSynapside/guard/backend/internal/alerts"
 	"github.com/getSynapside/guard/backend/internal/analyzer"
 	"github.com/getSynapside/guard/backend/internal/api"
 	"github.com/getSynapside/guard/backend/internal/auth"
@@ -76,6 +77,11 @@ func main() {
 	}
 
 	decisionsSvc := decisions.NewService(store, logger)
+	alertStore := storage.NewAlertStorage(store, config.NewKMSSecretBox(cfg.KMSMasterKey), cfg.AppMode)
+	alertNotifier := alerts.NewNotifier(alertStore, nil, logger)
+	decisionsSvc.SetNotifier(alertNotifier)
+	go alertNotifier.Run(ctx)
+
 	botVerifier := botverify.NewVerifier(logger)
 	if cfg.GoodBotsRefreshEnabled {
 		go botVerifier.StartRefreshLoop(ctx, cfg.GoodBotsRefreshInterval)
@@ -102,6 +108,7 @@ func main() {
 
 	authenticator := auth.NewAuthenticator(cfg.AdminAPIKey, store.LookupAgentByHash)
 	srv := api.NewServer(store, authenticator, pipeline, decisionsSvc, engine, rec, logger, defaultTenantID, cfg.MaxDecompressed)
+	srv.SetAlertManager(alertStore, alertNotifier)
 
 	httpServer := &http.Server{
 		Addr:              cfg.ListenAddr,

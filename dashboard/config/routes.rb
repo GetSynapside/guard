@@ -10,4 +10,9 @@ Rails.application.routes.draw do
   resources :rules, only: %i[index create update destroy]
   resources :allowlist, only: %i[index create destroy]
   resources :agents, only: %i[index create]
+  resources :alerts, only: %i[index create update destroy] do
+    member do
+      post :test
+    end
+  end
 end

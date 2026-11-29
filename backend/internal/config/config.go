@@ -32,6 +32,29 @@ type Config struct {
 	GlobalMinTenants        int
 	GoodBotsRefreshEnabled  bool
 	GoodBotsRefreshInterval time.Duration
+	KMSMasterKey            []byte
+}
+
+// KMSSecretBox wraps AES-256-GCM encryption/decryption using the configured KMS master key.
+type KMSSecretBox struct {
+	masterKey []byte
+}
+
+func NewKMSSecretBox(masterKey []byte) *KMSSecretBox {
+	if len(masterKey) != 32 {
+		return nil
+	}
+	cp := make([]byte, 32)
+	copy(cp, masterKey)
+	return &KMSSecretBox{masterKey: cp}
+}
+
+func (b *KMSSecretBox) Encrypt(plaintext string) (string, error) {
+	return EncryptSecret(plaintext, b.masterKey)
+}
+
+func (b *KMSSecretBox) Decrypt(encoded string) (string, error) {
+	return DecryptSecret(encoded, b.masterKey)
 }
 
 func Load(logger *slog.Logger) (*Config, error) {
@@ -142,6 +165,7 @@ func Load(logger *slog.Logger) (*Config, error) {
 		GlobalMinTenants:        globalMinTenants,
 		GoodBotsRefreshEnabled:  goodBotsRefresh,
 		GoodBotsRefreshInterval: goodBotsInterval,
+		KMSMasterKey:            masterKey,
 	}, nil
 }
 

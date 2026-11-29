@@ -91,6 +91,26 @@ class GuardApiClient
     request(:post, "/v1/admin/agents", body: { name: name, agent_type: agent_type })
   end
 
+  def alerts
+    request(:get, "/v1/admin/alerts").fetch("alerts", [])
+  end
+
+  def create_alert(attrs)
+    request(:post, "/v1/admin/alerts", body: attrs)
+  end
+
+  def update_alert(id, attrs)
+    request(:patch, "/v1/admin/alerts/#{URI.encode_uri_component(id.to_s)}", body: attrs)
+  end
+
+  def delete_alert(id)
+    request(:delete, "/v1/admin/alerts/#{URI.encode_uri_component(id.to_s)}")
+  end
+
+  def test_alert(id)
+    request(:post, "/v1/admin/alerts/#{URI.encode_uri_component(id.to_s)}/test")
+  end
+
   private
 
   def request(method, path, query: nil, body: nil)

@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/getSynapside/guard/backend/internal/alerts"
 	"github.com/getSynapside/guard/backend/internal/auth"
 	"github.com/getSynapside/guard/backend/internal/decisions"
 	"github.com/getSynapside/guard/backend/internal/metrics"
@@ -235,4 +236,91 @@ func (policyStubStore) ListRules(context.Context, string) ([]protocol.RuleItem, 
 			},
 		},
 	}, nil
+}
+
+type stubAlertMgr struct {
+	items []protocol.AlertChannelItem
+}
+
+func (m *stubAlertMgr) ListAlertChannels(context.Context, string) ([]protocol.AlertChannelItem, error) {
+	return m.items, nil
+}
+
+func (m *stubAlertMgr) CreateAlertChannel(_ context.Context, _ string, req protocol.CreateAlertChannelRequest) (*protocol.AlertChannelItem, error) {
+	_, masked, err := alerts.ValidateChannelConfig(req.ChannelType, alerts.ChannelSecretConfig{
+		WebhookURL: req.WebhookURL,
+		BotToken:   req.BotToken,
+		ChatID:     req.ChatID,
+		HMACSecret: req.HMACSecret,
+	})
+	if err != nil {
+		return nil, err
+	}
+	item := protocol.AlertChannelItem{
+		ID:           "al-1",
+		Name:         req.Name,
+		ChannelType:  req.ChannelType,
+		Enabled:      req.Enabled,
+		CooldownSec:  req.CooldownSec,
+		NotifyDryRun: req.NotifyDryRun,
+		TargetMasked: masked,
+	}
+	m.items = append(m.items, item)
+	return &item, nil
+}
+
+func (m *stubAlertMgr) UpdateAlertChannel(context.Context, string, string, protocol.UpdateAlertChannelRequest) (*protocol.AlertChannelItem, error) {
+	return &m.items[0], nil
+}
+
+func (m *stubAlertMgr) DeleteAlertChannel(context.Context, string, string) error { return nil }
+
+func (m *stubAlertMgr) GetAlertChannelForSend(context.Context, string, string) (*alerts.ChannelRecord, error) {
+	return &alerts.ChannelRecord{ID: "al-1", TenantID: "t1", ChannelType: "webhook", Enabled: true}, nil
+}
+
+func TestAdminAlertsCRUDMaskingAndSSRFRejection(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	adminKey := "unit_test_admin_key"
+	authenticator := auth.NewAuthenticator(adminKey, nil)
+	store := stubStore{}
+	decSvc := decisions.NewService(store, logger)
+	srv := NewServer(store, authenticator, nil, decSvc, nil, metrics.NoopRecorder{}, logger, "t1", 1024)
+	alertMgr := &stubAlertMgr{}
+	srv.SetAlertManager(alertMgr, alerts.NewNotifier(nil, nil, logger))
+	handler := srv.Handler()
+
+	// 1. SSRF attempt must be rejected with 400
+	ssrfBody, _ := json.Marshal(protocol.CreateAlertChannelRequest{
+		Name:        "bad-ssrf",
+		ChannelType: "webhook",
+		WebhookURL:  "https://169.254.169.254/latest/meta-data/",
+	})
+	reqBad := httptest.NewRequest(http.MethodPost, "/v1/admin/alerts", bytes.NewReader(ssrfBody))
+	reqBad.Header.Set("Authorization", "Bearer "+adminKey)
+	recBad := httptest.NewRecorder()
+	handler.ServeHTTP(recBad, reqBad)
+	if recBad.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for SSRF webhook, got %d", recBad.Code)
+	}
+
+	// 2. Valid Discord webhook creates masked channel and hides raw token
+	secretToken := "supersecret_discord_webhook_token_1234"
+	okBody, _ := json.Marshal(protocol.CreateAlertChannelRequest{
+		Name:        "SOC Discord",
+		ChannelType: "discord",
+		Enabled:     true,
+		CooldownSec: 300,
+		WebhookURL:  "https://discord.com/api/webhooks/99999/" + secretToken,
+	})
+	reqOK := httptest.NewRequest(http.MethodPost, "/v1/admin/alerts", bytes.NewReader(okBody))
+	reqOK.Header.Set("Authorization", "Bearer "+adminKey)
+	recOK := httptest.NewRecorder()
+	handler.ServeHTTP(recOK, reqOK)
+	if recOK.Code != http.StatusCreated {
+		t.Fatalf("expected 201 for valid discord webhook, got %d (%s)", recOK.Code, recOK.Body.String())
+	}
+	if strings.Contains(recOK.Body.String(), secretToken) {
+		t.Fatal("raw discord webhook token must never appear in response")
+	}
 }

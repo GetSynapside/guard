@@ -206,3 +206,38 @@ type CreateAgentResponse struct {
 	Agent  AgentItem `json:"agent"`
 	APIKey string    `json:"api_key"` // Returned once on creation
 }
+
+// --- Alert Channels DTOs (Admin API) ---
+
+type AlertChannelItem struct {
+	ID           string     `json:"id"`
+	Name         string     `json:"name"`
+	ChannelType  string     `json:"channel_type"` // discord, telegram, slack, webhook
+	Enabled      bool       `json:"enabled"`
+	CooldownSec  int        `json:"cooldown_sec"`
+	NotifyDryRun bool       `json:"notify_dry_run"`
+	TargetMasked string     `json:"target_masked"`
+	LastSentAt   *time.Time `json:"last_sent_at"`
+	LastError    string     `json:"last_error"`
+	CreatedAt    time.Time  `json:"created_at"`
+	UpdatedAt    time.Time  `json:"updated_at"`
+}
+
+type CreateAlertChannelRequest struct {
+	Name         string `json:"name"`
+	ChannelType  string `json:"channel_type"`
+	Enabled      bool   `json:"enabled"`
+	CooldownSec  int    `json:"cooldown_sec"`
+	NotifyDryRun bool   `json:"notify_dry_run"`
+	WebhookURL   string `json:"webhook_url,omitempty"`
+	BotToken     string `json:"bot_token,omitempty"`
+	ChatID       string `json:"chat_id,omitempty"`
+	HMACSecret   string `json:"hmac_secret,omitempty"`
+}
+
+type UpdateAlertChannelRequest struct {
+	Name         *string `json:"name,omitempty"`
+	Enabled      *bool   `json:"enabled,omitempty"`
+	CooldownSec  *int    `json:"cooldown_sec,omitempty"`
+	NotifyDryRun *bool   `json:"notify_dry_run,omitempty"`
+}
