@@ -457,3 +457,99 @@ func TestHighConfidenceURLProbesAndZeroLogLGPD(t *testing.T) {
 		t.Fatalf("expected telemetry event with rule_hint=bad_url_probe")
 	}
 }
+
+func TestLocalCircuitBreakerBurstAllowlistAndCardinalityCap(t *testing.T) {
+	// 1. Unit test cardinality cap + window reset
+	cb := newLocalCircuitBreaker(3, 5, 2)
+	now := int64(1000)
+	ip1 := netip.MustParseAddr("203.0.113.1")
+	ip2 := netip.MustParseAddr("203.0.113.2")
+	ip3 := netip.MustParseAddr("203.0.113.3")
+
+	for i := 0; i < 3; i++ {
+		if cb.Trip(ip1, now) {
+			t.Fatalf("ip1 req %d should not trip", i+1)
+		}
+	}
+	if !cb.Trip(ip1, now) {
+		t.Fatalf("ip1 req 4 should trip circuit breaker")
+	}
+	if cb.Trip(ip2, now) {
+		t.Fatalf("ip2 req 1 should not trip")
+	}
+	// Cardinality cap = 2 reached: ip3 must fail-open
+	if cb.Trip(ip3, now) {
+		t.Fatalf("ip3 beyond maxKeys must fail-open")
+	}
+	if len(cb.counts) != 2 {
+		t.Fatalf("expected map size capped at 2, got %d", len(cb.counts))
+	}
+	// Window reset after 5s
+	if cb.Trip(ip1, now+5) {
+		t.Fatalf("ip1 should reset after window")
+	}
+
+	// 2. End-to-end Bouncer test: 429 on burst + allowlist bypass
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/decisions":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(DecisionsResponse{
+				NextCursor: 1,
+				Reset:      true,
+				ServerTime: time.Now().Unix(),
+				Allowlist: []AllowlistEntry{
+					{TargetType: "ip", Target: "198.51.100.50"},
+				},
+			})
+		case "/v1/events":
+			w.WriteHeader(http.StatusAccepted)
+		}
+	}))
+	defer backend.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	upstream := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+
+	cfg := CreateConfig()
+	cfg.BackendURL = backend.URL
+	cfg.APIKey = "test-key"
+	cfg.SyncInterval = "50ms"
+	cfg.FlushInterval = "5s"
+	cfg.LocalBurstLimit = 5
+
+	handler, err := New(ctx, upstream, cfg, "cb-test")
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	time.Sleep(120 * time.Millisecond)
+
+	// Attacker sends 6 requests -> 6th returns 429 immediately
+	for i := 1; i <= 6; i++ {
+		req := httptest.NewRequest(http.MethodGet, "http://app.local/api", nil)
+		req.RemoteAddr = "203.0.113.88:1234"
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if i <= 5 && rec.Code != http.StatusOK {
+			t.Fatalf("req %d expected 200, got %d", i, rec.Code)
+		}
+		if i == 6 && rec.Code != http.StatusTooManyRequests {
+			t.Fatalf("req 6 expected 429, got %d", rec.Code)
+		}
+	}
+
+	// Allowlisted IP sends 10 requests -> never tripped
+	for i := 1; i <= 10; i++ {
+		req := httptest.NewRequest(http.MethodGet, "http://app.local/api", nil)
+		req.RemoteAddr = "198.51.100.50:1234"
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("allowlisted req %d expected 200, got %d", i, rec.Code)
+		}
+	}
+}

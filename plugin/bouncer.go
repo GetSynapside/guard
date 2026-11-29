@@ -18,15 +18,17 @@ type Config struct {
 	TrustedHeader    string   `json:"trustedHeader,omitempty"`
 	TrustedIPs       []string `json:"trustedIPs,omitempty"`
 	DisableURLProbes bool     `json:"disableURLProbes,omitempty"`
+	LocalBurstLimit  int      `json:"localBurstLimit,omitempty"`
 }
 
 // CreateConfig returns the default plugin configuration.
 func CreateConfig() *Config {
 	return &Config{
-		SyncInterval:  "5s",
-		FlushInterval: "5s",
-		FailOpen:      true,
-		AgentID:       "traefik-agent",
+		SyncInterval:    "5s",
+		FlushInterval:   "5s",
+		FailOpen:        true,
+		AgentID:         "traefik-agent",
+		LocalBurstLimit: 200,
 	}
 }
 
@@ -38,6 +40,7 @@ type Bouncer struct {
 	cache            *DecisionCache
 	telemetry        *telemetryWorker
 	syncer           *syncWorker
+	limiter          *localCircuitBreaker
 	disableURLProbes bool
 }
 
@@ -75,6 +78,7 @@ func New(ctx context.Context, next http.Handler, cfg *Config, name string) (http
 
 	tw := newTelemetryWorker(cfg.BackendURL, cfg.APIKey, agentID, flushInterval, httpClient)
 	sw := newSyncWorker(cfg.BackendURL, cfg.APIKey, agentID, syncInterval, httpClient, cache)
+	cb := newLocalCircuitBreaker(cfg.LocalBurstLimit, int64(flushInterval.Seconds()), defaultMaxBurstKeys)
 
 	go tw.Run(ctx)
 	go sw.Run(ctx)
@@ -86,6 +90,7 @@ func New(ctx context.Context, next http.Handler, cfg *Config, name string) (http
 		cache:            cache,
 		telemetry:        tw,
 		syncer:           sw,
+		limiter:          cb,
 		disableURLProbes: cfg.DisableURLProbes,
 	}, nil
 }
@@ -136,6 +141,25 @@ func (b *Bouncer) ServeHTTP(rw http.ResponseWriter, req *http.Request) {
 			DurMs:    time.Since(start).Milliseconds(),
 			Blocked:  true,
 			RuleHint: "bad_url_probe",
+		})
+		return
+	}
+
+	if b.limiter != nil && hasIP && !b.cache.IsAllowlisted(ip, host) && b.limiter.Trip(ip, start.Unix()) {
+		rw.Header().Set("X-Synapside-Guard", "blocked")
+		rw.Header().Set("Retry-After", "5")
+		http.Error(rw, http.StatusText(http.StatusTooManyRequests), http.StatusTooManyRequests)
+
+		b.telemetry.Enqueue(RawEvent{
+			IP:       ip.String(),
+			Host:     host,
+			Method:   req.Method,
+			Path:     req.URL.Path,
+			UA:       req.UserAgent(),
+			Status:   http.StatusTooManyRequests,
+			DurMs:    time.Since(start).Milliseconds(),
+			Blocked:  true,
+			RuleHint: "local_circuit_breaker",
 		})
 		return
 	}
