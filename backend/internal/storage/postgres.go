@@ -127,6 +127,9 @@ func (s *Store) Migrate(ctx context.Context) error {
 	if _, err := s.Pool.Exec(ctx, migrations.InitSQL); err != nil {
 		return fmt.Errorf("run 001_init.sql: %w", err)
 	}
+	if _, err := s.Pool.Exec(ctx, migrations.P1SQL); err != nil {
+		return fmt.Errorf("run 002_p1_rules_alerts.sql: %w", err)
+	}
 	return nil
 }
 

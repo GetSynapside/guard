@@ -114,3 +114,63 @@ func TestAnalyzerRulesAndAllowlistBarrier(t *testing.T) {
 		t.Fatalf("unexpected ban[4]: %+v", repo.bans[4])
 	}
 }
+
+func TestScopedRouteRulesAndStaticExclusions(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	repo := &fakeDecisionRepo{allowlisted: map[string]bool{}}
+	decSvc := decisions.NewService(repo, logger)
+
+	rules := []protocol.RuleItem{
+		{
+			RuleKey:        "high_rate_ip",
+			Enabled:        true,
+			Threshold:      50,
+			WindowSec:      60,
+			BanDurationSec: 1800,
+			StatusCode:     429,
+			Config: protocol.RuleConfig{
+				ExcludePathPrefixes: []string{"/assets/"},
+			},
+		},
+		{
+			RuleKey:        "route:ai_prompt_limit",
+			IsCustom:       true,
+			Enabled:        true,
+			Threshold:      5,
+			WindowSec:      60,
+			BanDurationSec: 900,
+			StatusCode:     429,
+			Config: protocol.RuleConfig{
+				Hosts:        []string{"api.example.com", "*.ai.example.com"},
+				Methods:      []string{"POST"},
+				PathPrefixes: []string{"/api/ai/"},
+				RuleMode:     "rate",
+			},
+		},
+	}
+
+	engine := NewEngine(decSvc, func(context.Context, string) ([]protocol.RuleItem, error) {
+		return rules, nil
+	}, metrics.NoopRecorder{}, logger)
+
+	ctx := context.Background()
+	engine.AnalyzeBatch(ctx, "tenant-1", protocol.EventBatch{
+		Events: []protocol.AggregatedEvent{
+			// Excluded static assets even at high volume -> must NOT trigger high_rate_ip
+			{IP: "203.0.113.60", Host: "api.example.com", Method: "GET", Path: "/assets/bundle.js", Status: 200, Count: 200},
+			// Wrong method GET on /api/ai/ -> must NOT trigger POST-only custom rule
+			{IP: "203.0.113.61", Host: "api.example.com", Method: "GET", Path: "/api/ai/models", Status: 200, Count: 10},
+			// Wrong host -> must NOT trigger custom rule
+			{IP: "203.0.113.62", Host: "other.example.com", Method: "POST", Path: "/api/ai/chat", Status: 200, Count: 10},
+			// Matching host wildcard + POST + /api/ai/ -> triggers route:ai_prompt_limit
+			{IP: "203.0.113.63", Host: "v2.ai.example.com", Method: "POST", Path: "/api/ai/chat", Status: 200, Count: 6},
+		},
+	})
+
+	if len(repo.bans) != 1 {
+		t.Fatalf("expected 1 scoped ban, got %d: %+v", len(repo.bans), repo.bans)
+	}
+	if repo.bans[0].TargetValue != "203.0.113.63" || repo.bans[0].Reason != "rule:route:ai_prompt_limit" {
+		t.Fatalf("unexpected scoped ban: %+v", repo.bans[0])
+	}
+}

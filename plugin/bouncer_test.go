@@ -642,3 +642,113 @@ func TestConcurrentServeHTTPAndSyncRace(t *testing.T) {
 	}()
 	wg.Wait()
 }
+
+func TestScopedRoutePoliciesAndStaticExclusions(t *testing.T) {
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/decisions":
+			_ = json.NewEncoder(w).Encode(DecisionsResponse{
+				NextCursor:   1,
+				Reset:        true,
+				ServerTime:   time.Now().Unix(),
+				PoliciesHash: "polhash1",
+				Policies: []RoutePolicy{
+					{
+						ID:                  "global-assets-exclude",
+						ExcludePathPrefixes: []string{"/assets/", "/_next/static/"},
+					},
+					{
+						ID:             "login-strict",
+						Hosts:          []string{"api.example.com"},
+						Methods:        []string{"POST"},
+						PathPrefixes:   []string{"/api/login"},
+						BurstLimit:     2,
+						BurstWindowSec: 10,
+					},
+				},
+			})
+		case "/v1/events":
+			w.WriteHeader(http.StatusAccepted)
+		}
+	}))
+	defer backend.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	upstream := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+
+	cfg := CreateConfig()
+	cfg.BackendURL = backend.URL
+	cfg.APIKey = "test-key"
+	cfg.SyncInterval = "50ms"
+	cfg.FlushInterval = "1s"
+	cfg.LocalBurstLimit = 3
+	cfg.LocalBurstWindow = "5s"
+
+	handler, err := New(ctx, upstream, cfg, "scoped-cb-test")
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	time.Sleep(120 * time.Millisecond)
+
+	// 1. Static assets excluded from burst counting even after 10 requests
+	for i := 0; i < 10; i++ {
+		req := httptest.NewRequest(http.MethodGet, "http://api.example.com/assets/app.js", nil)
+		req.Host = "api.example.com"
+		req.RemoteAddr = "203.0.113.10:1234"
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("static asset req %d expected 200, got %d", i, rec.Code)
+		}
+	}
+
+	// 2. Scoped rule POST api.example.com /api/login trips at > 2 (3rd req = 429 with Retry-After=10)
+	for i := 1; i <= 3; i++ {
+		req := httptest.NewRequest(http.MethodPost, "http://api.example.com/api/login", nil)
+		req.Host = "api.example.com"
+		req.RemoteAddr = "203.0.113.10:1234"
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if i <= 2 && rec.Code != http.StatusOK {
+			t.Fatalf("login req %d expected 200, got %d", i, rec.Code)
+		}
+		if i == 3 {
+			if rec.Code != http.StatusTooManyRequests {
+				t.Fatalf("login req 3 expected 429, got %d", rec.Code)
+			}
+			if got := rec.Header().Get("Retry-After"); got != "10" {
+				t.Fatalf("expected Retry-After=10 for scoped rule, got %q", got)
+			}
+		}
+	}
+
+	// 3. Same IP on different host or different method is isolated from login-strict counter
+	reqOther := httptest.NewRequest(http.MethodGet, "http://other.example.com/api/login", nil)
+	reqOther.Host = "other.example.com"
+	reqOther.RemoteAddr = "203.0.113.10:1234"
+	recOther := httptest.NewRecorder()
+	handler.ServeHTTP(recOther, reqOther)
+	if recOther.Code != http.StatusOK {
+		t.Fatalf("other host expected 200, got %d", recOther.Code)
+	}
+}
+
+func BenchmarkEvaluateBurstPolicy(b *testing.B) {
+	cache := NewDecisionCache()
+	now := time.Now().Unix()
+	cache.ApplySyncFull(nil, nil, []RoutePolicy{
+		{ID: "ex", ExcludePathPrefixes: []string{"/assets/", "/static/"}},
+		{ID: "api-ai", Hosts: []string{"*.example.com"}, Methods: []string{"POST"}, PathPrefixes: []string{"/api/ai/"}, BurstLimit: 10, BurstWindowSec: 5},
+	}, true, now)
+
+	ip := netip.MustParseAddr("203.0.113.77")
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		_, _, _, _, _, _ = cache.EvaluateBurstPolicy(ip, "api.example.com", "POST", "/api/ai/chat", now)
+	}
+}

@@ -41,4 +41,11 @@ class DashboardIntegrationTest < ActionDispatch::IntegrationTest
     assert_redirected_to new_session_path
     assert_equal 0, @user.sessions.reload.count
   end
+
+  test "renders rules page with scoped rule builder when authenticated" do
+    post session_path, params: { email_address: @user.email_address, password: "StrongTestPassword!123" }
+    get rules_path
+    assert_response :success
+    assert_match "Create Scoped Route Rule", response.body
+  end
 end

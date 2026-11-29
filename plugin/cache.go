@@ -22,29 +22,35 @@ type BlockRule struct {
 	ExpiresAt  int64 // Unix seconds; 0 = permanent
 }
 
-// DecisionSnapshot is an immutable point-in-time view of all active blocks and allowlist entries.
-// It is swapped atomically so ServeHTTP never acquires locks.
+// DecisionSnapshot is an immutable point-in-time view of all active blocks, allowlist entries,
+// and route burst policies. It is swapped atomically so ServeHTTP never acquires locks.
 type DecisionSnapshot struct {
-	ips          map[netip.Addr]BlockRule
-	cidrs        map[netip.Prefix]BlockRule
-	cidrTrie     *cidrTrie
-	domains      map[string]BlockRule
-	allowIPs     map[netip.Addr]struct{}
-	allowCIDRs   map[netip.Prefix]struct{}
-	allowTrie    *cidrTrie
-	allowDomains map[string]struct{}
+	ips            map[netip.Addr]BlockRule
+	cidrs          map[netip.Prefix]BlockRule
+	cidrTrie       *cidrTrie
+	domains        map[string]BlockRule
+	allowIPs       map[netip.Addr]struct{}
+	allowCIDRs     map[netip.Prefix]struct{}
+	allowTrie      *cidrTrie
+	allowDomains   map[string]struct{}
+	rawPolicies    []RoutePolicy
+	policies       []compiledPolicy
+	globalExcludes []string
 }
 
-func newEmptySnapshot() *DecisionSnapshot {
+func newEmptySnapshot(baselineExcludes []string) *DecisionSnapshot {
+	compiled, globalEx := compileRoutePolicies(nil, baselineExcludes)
 	s := &DecisionSnapshot{
-		ips:          make(map[netip.Addr]BlockRule),
-		cidrs:        make(map[netip.Prefix]BlockRule),
-		cidrTrie:     newCIDRTrie(),
-		domains:      make(map[string]BlockRule),
-		allowIPs:     make(map[netip.Addr]struct{}),
-		allowCIDRs:   make(map[netip.Prefix]struct{}, len(systemBaselineAllowCIDRs)),
-		allowTrie:    newCIDRTrie(),
-		allowDomains: make(map[string]struct{}),
+		ips:            make(map[netip.Addr]BlockRule),
+		cidrs:          make(map[netip.Prefix]BlockRule),
+		cidrTrie:       newCIDRTrie(),
+		domains:        make(map[string]BlockRule),
+		allowIPs:       make(map[netip.Addr]struct{}),
+		allowCIDRs:     make(map[netip.Prefix]struct{}, len(systemBaselineAllowCIDRs)),
+		allowTrie:      newCIDRTrie(),
+		allowDomains:   make(map[string]struct{}),
+		policies:       compiled,
+		globalExcludes: globalEx,
 	}
 	addSystemBaselineAllowlist(s)
 	for p := range s.allowCIDRs {
@@ -61,29 +67,46 @@ func addSystemBaselineAllowlist(s *DecisionSnapshot) {
 
 // DecisionCache holds the current immutable snapshot via atomic.Value (Yaegi-safe).
 type DecisionCache struct {
-	snap atomic.Value // stores *DecisionSnapshot
+	snap             atomic.Value // stores *DecisionSnapshot
+	baselineExcludes []string
 }
 
 func NewDecisionCache() *DecisionCache {
-	c := &DecisionCache{}
-	c.snap.Store(newEmptySnapshot())
+	return NewDecisionCacheWithConfig(nil)
+}
+
+func NewDecisionCacheWithConfig(baselineExcludes []string) *DecisionCache {
+	cp := make([]string, len(baselineExcludes))
+	copy(cp, baselineExcludes)
+	c := &DecisionCache{baselineExcludes: cp}
+	c.snap.Store(newEmptySnapshot(cp))
 	return c
 }
 
-// MatchOrAllowlisted performs a single atomic snapshot load and evaluates allowlist and active blocks.
-// ServeHTTP uses this so it never loads the snapshot or checks allowlist multiple times per request.
-func (c *DecisionCache) MatchOrAllowlisted(ip netip.Addr, host string, nowUnix int64) (BlockRule, bool, bool) {
+// EvaluateBurstPolicy performs a single atomic snapshot load and evaluates allowlist,
+// active block decisions, and scoped local burst policies for the request.
+func (c *DecisionCache) EvaluateBurstPolicy(ip netip.Addr, host, method, path string, nowUnix int64) (BlockRule, bool, bool, bool, compiledPolicy, bool) {
 	s, ok := c.snap.Load().(*DecisionSnapshot)
 	if !ok || s == nil {
-		return BlockRule{}, false, false
+		return BlockRule{}, false, false, false, compiledPolicy{}, false
 	}
 
 	if s.isAllowlisted(ip, host) {
-		return BlockRule{}, false, true
+		return BlockRule{}, false, true, false, compiledPolicy{}, false
 	}
 
-	rule, blocked := s.matchBlocked(ip, host, nowUnix)
-	return rule, blocked, false
+	if rule, blocked := s.matchBlocked(ip, host, nowUnix); blocked {
+		return rule, true, false, false, compiledPolicy{}, false
+	}
+
+	skipBurst, matchedPol, hasPol := evaluatePolicies(s.policies, s.globalExcludes, host, method, path)
+	return BlockRule{}, false, false, skipBurst, matchedPol, hasPol
+}
+
+// MatchOrAllowlisted performs a single atomic snapshot load and evaluates allowlist and active blocks.
+func (c *DecisionCache) MatchOrAllowlisted(ip netip.Addr, host string, nowUnix int64) (BlockRule, bool, bool) {
+	rule, blocked, allowlisted, _, _, _ := c.EvaluateBurstPolicy(ip, host, "", "", nowUnix)
+	return rule, blocked, allowlisted
 }
 
 // Match checks IP, CIDR, and Host against the current snapshot without locks.
@@ -156,28 +179,39 @@ func (s *DecisionSnapshot) isAllowlisted(ip netip.Addr, host string) bool {
 // ApplyChanges clones the current snapshot (or starts fresh if reset==true),
 // applies the ordered delta changes, and atomically swaps the active snapshot.
 func (c *DecisionCache) ApplyChanges(changes []DecisionChange, reset bool, nowUnix int64) {
-	c.ApplySync(changes, nil, reset, nowUnix)
+	c.ApplySyncFull(changes, nil, nil, reset, nowUnix)
 }
 
-// ApplySync applies decision deltas and (when allowlist != nil) replaces the synced allowlist,
-// lazily rebuilding only the tries that actually changed and atomically swapping the active snapshot.
+// ApplySync applies decision deltas and optional allowlist replacement.
 func (c *DecisionCache) ApplySync(changes []DecisionChange, allowlist []AllowlistEntry, reset bool, nowUnix int64) {
+	c.ApplySyncFull(changes, allowlist, nil, reset, nowUnix)
+}
+
+// ApplySyncFull applies decision deltas, optional allowlist replacement, and optional route policy replacement,
+// lazily rebuilding only the structures that actually changed and atomically swapping the active snapshot.
+func (c *DecisionCache) ApplySyncFull(changes []DecisionChange, allowlist []AllowlistEntry, policies []RoutePolicy, reset bool, nowUnix int64) {
 	cur, _ := c.snap.Load().(*DecisionSnapshot)
 
 	var next *DecisionSnapshot
 	cidrChanged := reset
 	allowChanged := allowlist != nil
+	policiesChanged := policies != nil
 
 	if reset {
-		next = newEmptySnapshot()
+		next = newEmptySnapshot(c.baselineExcludes)
 		if allowlist == nil && cur != nil {
 			// Preserve existing allowlist on reset if backend omitted it.
 			copyAllowlist(cur, next)
 			next.allowTrie = cur.allowTrie
 		}
+		if policies == nil && cur != nil {
+			next.rawPolicies = cur.rawPolicies
+			next.policies = cur.policies
+			next.globalExcludes = cur.globalExcludes
+		}
 	} else {
 		var cidrsExpired bool
-		next, cidrsExpired = cloneSnapshot(cur, nowUnix)
+		next, cidrsExpired = cloneSnapshot(cur, c.baselineExcludes, nowUnix)
 		if cidrsExpired {
 			cidrChanged = true
 		}
@@ -261,6 +295,12 @@ func (c *DecisionCache) ApplySync(changes []DecisionChange, allowlist []Allowlis
 		}
 	}
 
+	if policiesChanged {
+		next.rawPolicies = make([]RoutePolicy, len(policies))
+		copy(next.rawPolicies, policies)
+		next.policies, next.globalExcludes = compileRoutePolicies(policies, c.baselineExcludes)
+	}
+
 	if cidrChanged || cur == nil || cur.cidrTrie == nil {
 		next.cidrTrie = newCIDRTrie()
 		for p, r := range next.cidrs {
@@ -297,7 +337,7 @@ func copyAllowlist(src, dst *DecisionSnapshot) {
 	}
 }
 
-func cloneSnapshot(src *DecisionSnapshot, nowUnix int64) (*DecisionSnapshot, bool) {
+func cloneSnapshot(src *DecisionSnapshot, baselineExcludes []string, nowUnix int64) (*DecisionSnapshot, bool) {
 	dst := &DecisionSnapshot{
 		ips:          make(map[netip.Addr]BlockRule),
 		cidrs:        make(map[netip.Prefix]BlockRule),
@@ -308,6 +348,7 @@ func cloneSnapshot(src *DecisionSnapshot, nowUnix int64) (*DecisionSnapshot, boo
 	}
 	if src == nil {
 		addSystemBaselineAllowlist(dst)
+		dst.policies, dst.globalExcludes = compileRoutePolicies(nil, baselineExcludes)
 		return dst, false
 	}
 	cidrsExpired := false
@@ -330,6 +371,9 @@ func cloneSnapshot(src *DecisionSnapshot, nowUnix int64) (*DecisionSnapshot, boo
 	}
 	copyAllowlist(src, dst)
 	addSystemBaselineAllowlist(dst)
+	dst.rawPolicies = src.rawPolicies
+	dst.policies = src.policies
+	dst.globalExcludes = src.globalExcludes
 	return dst, cidrsExpired
 }
 

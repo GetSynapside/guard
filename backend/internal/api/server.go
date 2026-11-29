@@ -38,13 +38,21 @@ type BackendStore interface {
 	AddAllowlist(ctx context.Context, tenantID, targetType, targetValue string, targetCIDR *string, note string) (*protocol.AllowlistItem, error)
 	DeleteAllowlist(ctx context.Context, tenantID string, id int64) error
 	ListRules(ctx context.Context, tenantID string) ([]protocol.RuleItem, error)
+	CreateRule(ctx context.Context, tenantID string, req protocol.CreateRuleRequest) (*protocol.RuleItem, error)
 	UpdateRule(ctx context.Context, tenantID, ruleID string, req protocol.UpdateRuleRequest) (*protocol.RuleItem, error)
+	DeleteRule(ctx context.Context, tenantID, ruleID string) error
 	ListAgents(ctx context.Context, tenantID string) ([]protocol.AgentItem, error)
 	CreateAgent(ctx context.Context, tenantID, name, agentType string) (*protocol.CreateAgentResponse, error)
 }
 
 type cachedAllowlist struct {
 	entries   []protocol.AllowlistEntry
+	hash      string
+	expiresAt time.Time
+}
+
+type cachedPolicies struct {
+	policies  []protocol.RoutePolicy
 	hash      string
 	expiresAt time.Time
 }
@@ -63,6 +71,9 @@ type Server struct {
 
 	allowMu    sync.RWMutex
 	allowCache map[string]cachedAllowlist
+
+	policyMu    sync.RWMutex
+	policyCache map[string]cachedPolicies
 }
 
 func NewServer(
@@ -93,6 +104,7 @@ func NewServer(
 		defaultTenantID: defaultTenantID,
 		maxDecompressed: maxDecompressed,
 		allowCache:      make(map[string]cachedAllowlist),
+		policyCache:     make(map[string]cachedPolicies),
 	}
 }
 
@@ -114,7 +126,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/admin/decisions", s.requireAdmin(s.handleAdminCreateDecision))
 	mux.HandleFunc("DELETE /v1/admin/decisions/{id}", s.requireAdmin(s.handleAdminDeleteDecision))
 	mux.HandleFunc("GET /v1/admin/rules", s.requireAdmin(s.handleAdminListRules))
+	mux.HandleFunc("POST /v1/admin/rules", s.requireAdmin(s.handleAdminCreateRule))
 	mux.HandleFunc("PATCH /v1/admin/rules/{id}", s.requireAdmin(s.handleAdminUpdateRule))
+	mux.HandleFunc("DELETE /v1/admin/rules/{id}", s.requireAdmin(s.handleAdminDeleteRule))
 	mux.HandleFunc("GET /v1/admin/allowlist", s.requireAdmin(s.handleAdminListAllowlist))
 	mux.HandleFunc("POST /v1/admin/allowlist", s.requireAdmin(s.handleAdminCreateAllowlist))
 	mux.HandleFunc("DELETE /v1/admin/allowlist/{id}", s.requireAdmin(s.handleAdminDeleteAllowlist))
@@ -236,6 +250,16 @@ func (s *Server) handleSyncDecisions(w http.ResponseWriter, r *http.Request) {
 		s.logger.Warn("sync allowlist query failed", "err", allowErr)
 	}
 
+	clientPoliciesHash := strings.TrimSpace(r.URL.Query().Get("policies_hash"))
+	if policies, pHash, polErr := s.getSyncedPolicies(r.Context(), ident.TenantID); polErr == nil {
+		resp.PoliciesHash = pHash
+		if resp.Reset || clientPoliciesHash == "" || clientPoliciesHash != pHash {
+			resp.Policies = policies
+		}
+	} else {
+		s.logger.Warn("sync policies query failed", "err", polErr)
+	}
+
 	s.recorder.IncSyncRequest(resp.Reset)
 	go s.store.TouchAgent(context.Background(), ident.AgentID, resp.NextCursor)
 	writeJSON(w, http.StatusOK, resp)
@@ -347,6 +371,25 @@ func (s *Server) handleAdminListRules(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"rules": items})
 }
 
+func (s *Server) handleAdminCreateRule(w http.ResponseWriter, r *http.Request) {
+	var req protocol.CreateRuleRequest
+	if err := decodeJSONBody(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	tenantID := s.tenantForAdmin(r)
+	created, err := s.store.CreateRule(r.Context(), tenantID, req)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid rule parameters")
+		return
+	}
+	if s.engine != nil {
+		s.engine.InvalidateRules(tenantID)
+	}
+	s.invalidatePoliciesCache(tenantID)
+	writeJSON(w, http.StatusCreated, created)
+}
+
 func (s *Server) handleAdminUpdateRule(w http.ResponseWriter, r *http.Request) {
 	ruleID := strings.TrimSpace(r.PathValue("id"))
 	if ruleID == "" {
@@ -365,13 +408,36 @@ func (s *Server) handleAdminUpdateRule(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "rule not found")
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "failed to update rule")
+		writeError(w, http.StatusBadRequest, "failed to update rule")
 		return
 	}
 	if s.engine != nil {
 		s.engine.InvalidateRules(tenantID)
 	}
+	s.invalidatePoliciesCache(tenantID)
 	writeJSON(w, http.StatusOK, updated)
+}
+
+func (s *Server) handleAdminDeleteRule(w http.ResponseWriter, r *http.Request) {
+	ruleID := strings.TrimSpace(r.PathValue("id"))
+	if ruleID == "" {
+		writeError(w, http.StatusBadRequest, "invalid rule id")
+		return
+	}
+	tenantID := s.tenantForAdmin(r)
+	if err := s.store.DeleteRule(r.Context(), tenantID, ruleID); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "rule not found or built-in")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "failed to delete rule")
+		return
+	}
+	if s.engine != nil {
+		s.engine.InvalidateRules(tenantID)
+	}
+	s.invalidatePoliciesCache(tenantID)
+	writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
 }
 
 func (s *Server) handleAdminListAllowlist(w http.ResponseWriter, r *http.Request) {
@@ -508,6 +574,72 @@ func (s *Server) invalidateAllowlistCache(tenantID string) {
 	s.allowMu.Lock()
 	delete(s.allowCache, tenantID)
 	s.allowMu.Unlock()
+}
+
+func (s *Server) getSyncedPolicies(ctx context.Context, tenantID string) ([]protocol.RoutePolicy, string, error) {
+	now := time.Now()
+	s.policyMu.RLock()
+	cached, ok := s.policyCache[tenantID]
+	s.policyMu.RUnlock()
+	if ok && now.Before(cached.expiresAt) {
+		return cached.policies, cached.hash, nil
+	}
+
+	rules, err := s.store.ListRules(ctx, tenantID)
+	if err != nil {
+		if ok {
+			return cached.policies, cached.hash, nil
+		}
+		return nil, "", err
+	}
+
+	policies := make([]protocol.RoutePolicy, 0, len(rules))
+	for _, r := range rules {
+		if !r.Enabled || r.DryRun {
+			continue
+		}
+		cfg := r.Config
+		hasScope := len(cfg.Hosts) > 0 || len(cfg.Methods) > 0 || len(cfg.PathPrefixes) > 0 || len(cfg.ExcludePathPrefixes) > 0
+		if cfg.LocalBurstLimit <= 0 && !hasScope {
+			continue
+		}
+		if cfg.LocalBurstLimit <= 0 && len(cfg.ExcludePathPrefixes) == 0 {
+			continue
+		}
+		policies = append(policies, protocol.RoutePolicy{
+			ID:                  r.RuleKey,
+			Hosts:               cfg.Hosts,
+			Methods:             cfg.Methods,
+			PathPrefixes:        cfg.PathPrefixes,
+			ExcludePathPrefixes: cfg.ExcludePathPrefixes,
+			BurstLimit:          cfg.LocalBurstLimit,
+			BurstWindowSec:      cfg.LocalBurstWindowSec,
+		})
+	}
+	sort.Slice(policies, func(i, j int) bool {
+		return policies[i].ID < policies[j].ID
+	})
+
+	h := sha256.New()
+	rawBytes, _ := json.Marshal(policies)
+	_, _ = h.Write(rawBytes)
+	hash := hex.EncodeToString(h.Sum(nil))[:16]
+
+	s.policyMu.Lock()
+	s.policyCache[tenantID] = cachedPolicies{
+		policies:  policies,
+		hash:      hash,
+		expiresAt: now.Add(15 * time.Second),
+	}
+	s.policyMu.Unlock()
+
+	return policies, hash, nil
+}
+
+func (s *Server) invalidatePoliciesCache(tenantID string) {
+	s.policyMu.Lock()
+	delete(s.policyCache, tenantID)
+	s.policyMu.Unlock()
 }
 
 func decodeJSONBody(r *http.Request, dst any) error {

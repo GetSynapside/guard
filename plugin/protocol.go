@@ -33,6 +33,19 @@ type DecisionsResponse struct {
 	Changes       []DecisionChange `json:"changes"`
 	AllowlistHash string           `json:"allowlist_hash,omitempty"`
 	Allowlist     []AllowlistEntry `json:"allowlist"`
+	PoliciesHash  string           `json:"policies_hash,omitempty"`
+	Policies      []RoutePolicy    `json:"policies"`
+}
+
+// RoutePolicy represents a scoped rate/burst policy synced from the backend.
+type RoutePolicy struct {
+	ID                  string   `json:"id"`
+	Hosts               []string `json:"hosts,omitempty"`
+	Methods             []string `json:"methods,omitempty"`
+	PathPrefixes        []string `json:"path_prefixes,omitempty"`
+	ExcludePathPrefixes []string `json:"exclude_path_prefixes,omitempty"`
+	BurstLimit          int      `json:"burst_limit,omitempty"`
+	BurstWindowSec      int      `json:"burst_window_sec,omitempty"`
 }
 
 // AllowlistEntry represents a system or tenant allowlist target synced to the plugin.

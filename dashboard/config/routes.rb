@@ -7,7 +7,7 @@ Rails.application.routes.draw do
 
   resources :decisions, only: %i[index create destroy]
   get "traffic", to: "traffic#index", as: :traffic
-  resources :rules, only: %i[index update]
+  resources :rules, only: %i[index create update destroy]
   resources :allowlist, only: %i[index create destroy]
   resources :agents, only: %i[index create]
 end
