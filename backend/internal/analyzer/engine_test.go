@@ -1,0 +1,102 @@
+package analyzer
+
+import (
+	"context"
+	"io"
+	"log/slog"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/getSynapside/guard/backend/internal/decisions"
+	"github.com/getSynapside/guard/backend/internal/metrics"
+	"github.com/getSynapside/guard/backend/internal/protocol"
+)
+
+type fakeDecisionRepo struct {
+	mu          sync.Mutex
+	allowlisted map[string]bool
+	bans        []protocol.DecisionItem
+}
+
+func (f *fakeDecisionRepo) IsAllowlisted(_ context.Context, _, _, targetValue string, _ *string) (bool, error) {
+	return f.allowlisted[targetValue], nil
+}
+
+func (f *fakeDecisionRepo) UpsertTenantBan(_ context.Context, _, targetType, targetValue string, _ *string, statusCode int, reason string, dryRun bool, _ *time.Time) (*protocol.DecisionItem, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	item := protocol.DecisionItem{
+		ID:          int64(len(f.bans) + 1),
+		TargetType:  targetType,
+		TargetValue: targetValue,
+		Action:      "ban",
+		StatusCode:  statusCode,
+		Reason:      reason,
+		DryRun:      dryRun,
+	}
+	f.bans = append(f.bans, item)
+	return &item, nil
+}
+
+func (f *fakeDecisionRepo) UpsertGlobalBan(_ context.Context, targetType, targetValue string, _ *string, statusCode int, reason string, _ *time.Time) (*protocol.DecisionItem, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	item := protocol.DecisionItem{
+		ID:          int64(len(f.bans) + 1),
+		Scope:       "global",
+		TargetType:  targetType,
+		TargetValue: targetValue,
+		Action:      "ban",
+		StatusCode:  statusCode,
+		Reason:      reason,
+	}
+	f.bans = append(f.bans, item)
+	return &item, nil
+}
+
+func (f *fakeDecisionRepo) UnbanDecision(_ context.Context, _ string, _ int64) error { return nil }
+
+func TestAnalyzerRulesAndAllowlistBarrier(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	repo := &fakeDecisionRepo{
+		allowlisted: map[string]bool{"127.0.0.1": true},
+	}
+	decSvc := decisions.NewService(repo, logger)
+
+	rules := []protocol.RuleItem{
+		{RuleKey: "burst_404_scanner", Enabled: true, DryRun: false, Threshold: 10, WindowSec: 60, BanDurationSec: 3600, StatusCode: 403},
+		{RuleKey: "auth_bruteforce", Enabled: true, DryRun: true, Threshold: 5, WindowSec: 60, BanDurationSec: 3600, StatusCode: 429},
+		{RuleKey: "bad_user_agent", Enabled: true, DryRun: false, Threshold: 1, WindowSec: 60, BanDurationSec: 7200, StatusCode: 403},
+	}
+	engine := NewEngine(decSvc, func(context.Context, string) ([]protocol.RuleItem, error) {
+		return rules, nil
+	}, metrics.NoopRecorder{}, logger)
+
+	ctx := context.Background()
+	engine.AnalyzeBatch(ctx, "tenant-1", protocol.EventBatch{
+		Events: []protocol.AggregatedEvent{
+			// 1. Triggers bad_user_agent -> immediate ban
+			{IP: "203.0.113.10", Method: "GET", Path: "/", UA: "sqlmap/1.8", Status: 200, Count: 1},
+			// 2. Allowlisted IP with sqlmap -> MUST NOT be banned
+			{IP: "127.0.0.1", Method: "GET", Path: "/", UA: "sqlmap/1.8", Status: 200, Count: 1},
+			// 3. Triggers burst_404_scanner (count 12 >= 10) -> ban
+			{IP: "203.0.113.20", Method: "GET", Path: "/wp-admin.php", UA: "curl/8.0", Status: 404, Count: 12},
+			// 4. Triggers auth_bruteforce in dry_run mode
+			{IP: "203.0.113.30", Method: "POST", Path: "/api/login", UA: "python-requests", Status: 401, Count: 6},
+		},
+	})
+
+	if len(repo.bans) != 3 {
+		t.Fatalf("expected 3 decisions (excluding allowlisted 127.0.0.1), got %d: %+v", len(repo.bans), repo.bans)
+	}
+	if repo.bans[0].TargetValue != "203.0.113.10" || repo.bans[0].Reason != "rule:bad_user_agent" || repo.bans[0].DryRun {
+		t.Fatalf("unexpected ban[0]: %+v", repo.bans[0])
+	}
+	if repo.bans[1].TargetValue != "203.0.113.20" || repo.bans[1].Reason != "rule:burst_404_scanner" {
+		t.Fatalf("unexpected ban[1]: %+v", repo.bans[1])
+	}
+	if repo.bans[2].TargetValue != "203.0.113.30" || repo.bans[2].Reason != "rule:auth_bruteforce" || !repo.bans[2].DryRun {
+		t.Fatalf("unexpected ban[2] (should be dry_run): %+v", repo.bans[2])
+	}
+}

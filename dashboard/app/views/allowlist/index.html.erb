@@ -1,0 +1,68 @@
+<div>
+  <h1 class="text-2xl font-bold">Allowlist</h1>
+  <p class="text-sm text-base-content/60">Mandatory safety barrier: targets in this list can never be banned automatically or manually.</p>
+</div>
+
+<div class="card bg-base-100 border border-base-300 shadow-sm">
+  <div class="card-body">
+    <h2 class="card-title text-base">Add Tenant Allowlist Entry</h2>
+    <%= form_with url: allowlist_index_path, method: :post, class: "grid grid-cols-1 md:grid-cols-5 gap-3 items-end" do |f| %>
+      <div>
+        <label class="label text-xs">Type</label>
+        <%= f.select :target_type, [["IP", "ip"], ["CIDR", "cidr"], ["Domain", "domain"]], {}, class: "select select-sm w-full" %>
+      </div>
+      <div>
+        <label class="label text-xs">Target</label>
+        <%= f.text_field :target_value, required: true, placeholder: "198.51.100.1", class: "input input-sm w-full font-mono" %>
+      </div>
+      <div class="md:col-span-2">
+        <label class="label text-xs">Note</label>
+        <%= f.text_field :note, placeholder: "Office static IP / Healthcheck probe", class: "input input-sm w-full" %>
+      </div>
+      <div>
+        <%= f.submit "Add Entry", class: "btn btn-primary btn-sm w-full" %>
+      </div>
+    <% end %>
+  </div>
+</div>
+
+<div class="card bg-base-100 border border-base-300 shadow-sm">
+  <div class="card-body">
+    <div class="overflow-x-auto">
+      <table class="table table-sm">
+        <thead>
+          <tr>
+            <th>Scope</th>
+            <th>Type</th>
+            <th>Target</th>
+            <th>Note</th>
+            <th class="text-right">Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          <% @entries.each do |entry| %>
+            <tr>
+              <td>
+                <% if entry["scope"] == "system" %>
+                  <span class="badge badge-neutral badge-sm">system</span>
+                <% else %>
+                  <span class="badge badge-info badge-soft badge-sm">tenant</span>
+                <% end %>
+              </td>
+              <td><span class="badge badge-ghost badge-xs"><%= entry["target_type"] %></span></td>
+              <td class="font-mono"><%= entry["target_value"] %></td>
+              <td class="text-sm text-base-content/70"><%= entry["note"] %></td>
+              <td class="text-right">
+                <% if entry["scope"] == "tenant" %>
+                  <%= button_to "Remove", allowlist_path(entry["id"]), method: :delete, class: "btn btn-xs btn-ghost text-error" %>
+                <% else %>
+                  <span class="text-xs text-base-content/40">Protected</span>
+                <% end %>
+              </td>
+            </tr>
+          <% end %>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>

@@ -1,0 +1,42 @@
+# Environment & secrets
+.env
+.env.*
+!.env.example
+dashboard/config/master.key
+dashboard/config/credentials/*.key
+
+# Deploy generated config
+deploy/traefik-dynamic.yml
+
+# Rails / Dashboard
+dashboard/storage/*.sqlite3*
+dashboard/log/*.log
+dashboard/tmp/*
+!dashboard/tmp/.keep
+dashboard/node_modules/
+dashboard/app/assets/builds/*
+!dashboard/app/assets/builds/.keep
+dashboard/public/assets/
+dashboard/vendor/bundle/
+
+# Go / Backend & Plugin
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+coverage.*
+
+# OS & Editor
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+.vscode/
+.idea/
+
+# References
+refs/daisyui/

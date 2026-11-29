@@ -1,0 +1,137 @@
+<div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+  <div>
+    <h1 class="text-2xl font-bold">Overview</h1>
+    <p class="text-sm text-base-content/60">Last 24 hours telemetry and active edge enforcement</p>
+  </div>
+  <div class="flex items-center gap-3">
+    <label class="label cursor-pointer gap-2 text-sm">
+      <span>Auto-refresh (10s)</span>
+      <input type="checkbox" class="toggle toggle-sm" checked data-action="change->auto-refresh#toggle" form="noop" />
+    </label>
+    <%= link_to "Refresh", root_path, data: { turbo_frame: "overview_frame" }, class: "btn btn-sm" %>
+  </div>
+</div>
+
+<%= turbo_frame_tag "overview_frame", data: { controller: "auto-refresh", auto_refresh_interval_value: 10000 } do %>
+  <div class="stats stats-vertical lg:stats-horizontal shadow bg-base-100 border border-base-300 w-full">
+    <div class="stat">
+      <div class="stat-title">Total Requests (24h)</div>
+      <div class="stat-value"><%= number_with_delimiter(@overview["total_requests"].to_i) %></div>
+      <div class="stat-desc">Aggregated from edge bouncers</div>
+    </div>
+
+    <div class="stat">
+      <div class="stat-title">Blocked Requests (24h)</div>
+      <div class="stat-value text-error"><%= number_with_delimiter(@overview["blocked_requests"].to_i) %></div>
+      <div class="stat-desc">Dropped at Traefik RAM hot path</div>
+    </div>
+
+    <div class="stat">
+      <div class="stat-title">Active Bans</div>
+      <div class="stat-value text-warning"><%= number_with_delimiter(@overview["active_bans"].to_i) %></div>
+      <div class="stat-desc">Dry-run hits (24h): <%= @overview["dry_run_hits"].to_i %></div>
+    </div>
+
+    <div class="stat">
+      <div class="stat-title">Active Agents</div>
+      <div class="stat-value text-success"><%= @overview["active_agents"].to_i %></div>
+      <div class="stat-desc">Connected Coolify / Traefik nodes</div>
+    </div>
+  </div>
+
+  <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mt-6">
+    <div class="card bg-base-100 border border-base-300 shadow-sm">
+      <div class="card-body">
+        <h2 class="card-title text-base">Top Blocked IPs (24h)</h2>
+        <% top_ips = Array(@overview["top_blocked_ips"]) %>
+        <% if top_ips.empty? %>
+          <p class="text-sm text-base-content/60">No blocked IPs in the last 24 hours.</p>
+        <% else %>
+          <div class="overflow-x-auto">
+            <table class="table table-sm">
+              <thead><tr><th>Client IP</th><th class="text-right">Blocked Reqs</th></tr></thead>
+              <tbody>
+                <% top_ips.each do |row| %>
+                  <tr>
+                    <td class="font-mono"><%= row["key"] %></td>
+                    <td class="text-right font-mono"><%= number_with_delimiter(row["count"].to_i) %></td>
+                  </tr>
+                <% end %>
+              </tbody>
+            </table>
+          </div>
+        <% end %>
+      </div>
+    </div>
+
+    <div class="card bg-base-100 border border-base-300 shadow-sm">
+      <div class="card-body">
+        <h2 class="card-title text-base">Top Targeted Paths (24h)</h2>
+        <% top_paths = Array(@overview["top_paths"]) %>
+        <% if top_paths.empty? %>
+          <p class="text-sm text-base-content/60">No traffic recorded yet.</p>
+        <% else %>
+          <div class="overflow-x-auto">
+            <table class="table table-sm">
+              <thead><tr><th>Path</th><th class="text-right">Requests</th></tr></thead>
+              <tbody>
+                <% top_paths.each do |row| %>
+                  <tr>
+                    <td class="font-mono truncate max-w-xs"><%= row["key"] %></td>
+                    <td class="text-right font-mono"><%= number_with_delimiter(row["count"].to_i) %></td>
+                  </tr>
+                <% end %>
+              </tbody>
+            </table>
+          </div>
+        <% end %>
+      </div>
+    </div>
+  </div>
+
+  <div class="card bg-base-100 border border-base-300 shadow-sm mt-6">
+    <div class="card-body">
+      <div class="flex items-center justify-between">
+        <h2 class="card-title text-base">Recent Decisions</h2>
+        <%= link_to "Manage all", decisions_path, data: { turbo_frame: "_top" }, class: "btn btn-ghost btn-xs" %>
+      </div>
+      <% recent = Array(@overview["recent_decisions"]) %>
+      <% if recent.empty? %>
+        <p class="text-sm text-base-content/60">No decisions recorded yet.</p>
+      <% else %>
+        <div class="overflow-x-auto">
+          <table class="table table-sm">
+            <thead>
+              <tr>
+                <th>Target</th>
+                <th>Action</th>
+                <th>Reason</th>
+                <th>Status</th>
+                <th>Updated</th>
+              </tr>
+            </thead>
+            <tbody>
+              <% recent.each do |d| %>
+                <tr>
+                  <td class="font-mono"><%= d["target_value"] %> <span class="badge badge-ghost badge-xs"><%= d["target_type"] %></span></td>
+                  <td>
+                    <% if d["dry_run"] %>
+                      <span class="badge badge-info badge-soft badge-sm">dry_run</span>
+                    <% elsif d["action"] == "ban" %>
+                      <span class="badge badge-error badge-soft badge-sm">ban</span>
+                    <% else %>
+                      <span class="badge badge-ghost badge-sm">unban</span>
+                    <% end %>
+                  </td>
+                  <td class="font-mono text-xs"><%= d["reason"] %></td>
+                  <td><span class="badge badge-outline badge-xs"><%= d["status_code"] %></span></td>
+                  <td class="text-xs text-base-content/60"><%= d["updated_at"] %></td>
+                </tr>
+              <% end %>
+            </tbody>
+          </table>
+        </div>
+      <% end %>
+    </div>
+  </div>
+<% end %>

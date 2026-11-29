@@ -1,0 +1,86 @@
+<div>
+  <h1 class="text-2xl font-bold">Edge Agents</h1>
+  <p class="text-sm text-base-content/60">Traefik / Coolify bouncers connected to this Control Plane</p>
+</div>
+
+<% if @created_api_key.present? %>
+  <div role="alert" class="alert alert-warning alert-soft flex-col items-start gap-2">
+    <div class="font-semibold">New Agent API Key for <%= @created_agent_name %> (shown once):</div>
+    <code class="font-mono text-xs bg-base-100 px-3 py-2 rounded-box border border-base-300 w-full break-all"><%= @created_api_key %></code>
+    <div class="text-xs text-base-content/70">Paste into your Coolify Traefik Dynamic Configuration under <code>plugin.synapsideguard.apiKey</code>.</div>
+  </div>
+<% end %>
+
+<div class="card bg-base-100 border border-base-300 shadow-sm">
+  <div class="card-body">
+    <h2 class="card-title text-base">Register New Agent</h2>
+    <%= form_with url: agents_path, method: :post, class: "grid grid-cols-1 md:grid-cols-4 gap-3 items-end" do |f| %>
+      <div class="md:col-span-2">
+        <label class="label text-xs">Agent Name</label>
+        <%= f.text_field :name, required: true, placeholder: "coolify-prod-br-01", class: "input input-sm w-full" %>
+      </div>
+      <div>
+        <label class="label text-xs">Type</label>
+        <%= f.select :agent_type, [["Traefik v3 (Coolify)", "traefik"], ["Caddy (Roadmap)", "caddy"]], {}, class: "select select-sm w-full" %>
+      </div>
+      <div>
+        <%= f.submit "Create Agent", class: "btn btn-primary btn-sm w-full" %>
+      </div>
+    <% end %>
+  </div>
+</div>
+
+<div class="card bg-base-100 border border-base-300 shadow-sm">
+  <div class="card-body">
+    <h2 class="card-title text-base">Connected Agents</h2>
+    <div class="overflow-x-auto">
+      <table class="table table-sm">
+        <thead>
+          <tr>
+            <th>Name</th>
+            <th>Type</th>
+            <th>Key Prefix</th>
+            <th>Last Cursor</th>
+            <th>Last Seen</th>
+            <th>Status</th>
+          </tr>
+        </thead>
+        <tbody>
+          <% @agents.each do |agent| %>
+            <tr>
+              <td class="font-semibold"><%= agent["name"] %></td>
+              <td><span class="badge badge-ghost badge-xs"><%= agent["agent_type"] %></span></td>
+              <td class="font-mono text-xs"><%= agent["api_key_prefix"] %>…</td>
+              <td class="font-mono text-xs">#<%= agent["last_cursor"] %></td>
+              <td class="text-xs text-base-content/60"><%= agent["last_seen_at"].presence || "Never" %></td>
+              <td>
+                <% if agent["is_active"] %>
+                  <span class="badge badge-success badge-soft badge-xs">active</span>
+                <% else %>
+                  <span class="badge badge-ghost badge-xs">inactive</span>
+                <% end %>
+              </td>
+            </tr>
+          <% end %>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<div class="card bg-base-100 border border-base-300 shadow-sm">
+  <div class="card-body">
+    <h2 class="card-title text-base">Coolify Traefik v3 Quick Setup</h2>
+    <pre class="bg-base-200 p-4 rounded-box text-xs font-mono overflow-x-auto"><code>http:
+  middlewares:
+    synapsideguard:
+      plugin:
+        synapsideguard:
+          backendURL: "https://guard.yourdomain.com"
+          apiKey: "tg_live_xxxxxxxxxxxxxxxx"
+          agentID: "coolify-prod-br-01"
+          syncInterval: "5s"
+          flushInterval: "5s"
+          failOpen: true</code></pre>
+  </div>
+</div>

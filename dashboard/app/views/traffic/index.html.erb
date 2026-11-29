@@ -1,0 +1,73 @@
+<div>
+  <h1 class="text-2xl font-bold">Traffic Events</h1>
+  <p class="text-sm text-base-content/60">Aggregated LGPD-sanitized telemetry batches (last 24h)</p>
+</div>
+
+<div class="card bg-base-100 border border-base-300 shadow-sm">
+  <div class="card-body">
+    <%= form_with url: traffic_path, method: :get, data: { turbo_frame: "traffic_table" }, class: "grid grid-cols-1 sm:grid-cols-4 gap-3 items-end" do |f| %>
+      <div>
+        <label class="label text-xs">Client IP</label>
+        <%= f.text_field :ip, value: params[:ip], placeholder: "203.0.113.77", class: "input input-sm w-full font-mono" %>
+      </div>
+      <div>
+        <label class="label text-xs">Host</label>
+        <%= f.text_field :host, value: params[:host], placeholder: "app.example.com", class: "input input-sm w-full font-mono" %>
+      </div>
+      <div class="flex items-center gap-2 pb-1">
+        <%= f.check_box :blocked, { checked: params[:blocked] == "1", class: "checkbox checkbox-sm" }, "1", "0" %>
+        <label class="text-sm">Blocked only</label>
+      </div>
+      <div>
+        <%= f.submit "Filter", class: "btn btn-sm w-full" %>
+      </div>
+    <% end %>
+  </div>
+</div>
+
+<%= turbo_frame_tag "traffic_table" do %>
+  <div class="card bg-base-100 border border-base-300 shadow-sm">
+    <div class="card-body">
+      <% if @events.empty? %>
+        <p class="text-sm text-base-content/60">No traffic events matching the current filter.</p>
+      <% else %>
+        <div class="overflow-x-auto">
+          <table class="table table-xs">
+            <thead>
+              <tr>
+                <th>Window</th>
+                <th>Client IP</th>
+                <th>Host</th>
+                <th>Request</th>
+                <th>Status</th>
+                <th class="text-right">Count</th>
+                <th class="text-right">Avg ms</th>
+                <th>Edge</th>
+              </tr>
+            </thead>
+            <tbody>
+              <% @events.each do |ev| %>
+                <tr>
+                  <td class="text-xs text-base-content/60 whitespace-nowrap"><%= ev["window_start"] %></td>
+                  <td class="font-mono"><%= ev["client_ip"] %></td>
+                  <td class="font-mono text-xs"><%= ev["host"] %></td>
+                  <td class="font-mono text-xs truncate max-w-xs"><%= ev["method"] %> <%= ev["path"] %></td>
+                  <td><span class="badge badge-outline badge-xs"><%= ev["status_code"] %></span></td>
+                  <td class="text-right font-mono"><%= number_with_delimiter(ev["req_count"].to_i) %></td>
+                  <td class="text-right font-mono"><%= ev["avg_dur_ms"] %></td>
+                  <td>
+                    <% if ev["blocked"] %>
+                      <span class="badge badge-error badge-soft badge-xs">blocked</span>
+                    <% else %>
+                      <span class="badge badge-success badge-soft badge-xs">allowed</span>
+                    <% end %>
+                  </td>
+                </tr>
+              <% end %>
+            </tbody>
+          </table>
+        </div>
+      <% end %>
+    </div>
+  </div>
+<% end %>

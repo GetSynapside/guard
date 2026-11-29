@@ -1,0 +1,34 @@
+# Template mirroring Coolify's /data/coolify/proxy/dynamic/ configuration.
+# Run `make init-env` to generate deploy/traefik-dynamic.yml with your local .env agent key.
+http:
+  routers:
+    whoami:
+      rule: "PathPrefix(`/`)"
+      entryPoints:
+        - web
+      middlewares:
+        - synapsideguard
+      service: whoami
+
+  middlewares:
+    synapsideguard:
+      plugin:
+        synapsideguard:
+          backendURL: "http://backend:8080"
+          apiKey: "__GUARD_AGENT_API_KEY__"
+          agentID: "coolify-local-01"
+          syncInterval: "2s"
+          flushInterval: "2s"
+          failOpen: true
+          trustedHeader: "CF-Connecting-IP"
+          trustedIPs:
+            - "127.0.0.1/32"
+            - "172.16.0.0/12"
+            - "10.0.0.0/8"
+            - "192.168.0.0/16"
+
+  services:
+    whoami:
+      loadBalancer:
+        servers:
+          - url: "http://whoami:80"

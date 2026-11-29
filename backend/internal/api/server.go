@@ -1,0 +1,442 @@
+package api
+
+import (
+	"compress/gzip"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/getSynapside/guard/backend/internal/analyzer"
+	"github.com/getSynapside/guard/backend/internal/auth"
+	"github.com/getSynapside/guard/backend/internal/decisions"
+	"github.com/getSynapside/guard/backend/internal/ingest"
+	"github.com/getSynapside/guard/backend/internal/metrics"
+	"github.com/getSynapside/guard/backend/internal/protocol"
+	"github.com/getSynapside/guard/backend/internal/storage"
+	"github.com/jackc/pgx/v5"
+)
+
+// BackendStore abstracts PostgreSQL operations needed by the HTTP API.
+type BackendStore interface {
+	Ping(ctx context.Context) error
+	TouchAgent(ctx context.Context, agentID string, cursor int64)
+	GetDecisionDelta(ctx context.Context, tenantID string, useGlobal bool, since int64, limit int) (*protocol.DecisionsResponse, error)
+	GetOverview(ctx context.Context, tenantID string) (*protocol.OverviewStats, error)
+	ListTrafficEvents(ctx context.Context, tenantID, ipFilter, hostFilter string, blockedOnly bool, limit int) ([]protocol.TrafficEventRow, error)
+	ListDecisions(ctx context.Context, tenantID string, limit int) ([]protocol.DecisionItem, error)
+	ListAllowlist(ctx context.Context, tenantID string) ([]protocol.AllowlistItem, error)
+	AddAllowlist(ctx context.Context, tenantID, targetType, targetValue string, targetCIDR *string, note string) (*protocol.AllowlistItem, error)
+	DeleteAllowlist(ctx context.Context, tenantID string, id int64) error
+	ListRules(ctx context.Context, tenantID string) ([]protocol.RuleItem, error)
+	UpdateRule(ctx context.Context, tenantID, ruleID string, req protocol.UpdateRuleRequest) (*protocol.RuleItem, error)
+	ListAgents(ctx context.Context, tenantID string) ([]protocol.AgentItem, error)
+	CreateAgent(ctx context.Context, tenantID, name, agentType string) (*protocol.CreateAgentResponse, error)
+}
+
+// Server exposes the Synapside Guard HTTP API (agent v1 + admin v1 + healthchecks).
+type Server struct {
+	store           BackendStore
+	auth            *auth.Authenticator
+	pipeline        *ingest.Pipeline
+	decisionsSvc    *decisions.Service
+	engine          *analyzer.Engine
+	recorder        metrics.Recorder
+	logger          *slog.Logger
+	defaultTenantID string
+	maxDecompressed int64
+}
+
+func NewServer(
+	store BackendStore,
+	authenticator *auth.Authenticator,
+	pipeline *ingest.Pipeline,
+	decisionsSvc *decisions.Service,
+	engine *analyzer.Engine,
+	recorder metrics.Recorder,
+	logger *slog.Logger,
+	defaultTenantID string,
+	maxDecompressed int64,
+) *Server {
+	if recorder == nil {
+		recorder = metrics.NoopRecorder{}
+	}
+	if maxDecompressed <= 0 {
+		maxDecompressed = 2 << 20
+	}
+	return &Server{
+		store:           store,
+		auth:            authenticator,
+		pipeline:        pipeline,
+		decisionsSvc:    decisionsSvc,
+		engine:          engine,
+		recorder:        recorder,
+		logger:          logger,
+		defaultTenantID: defaultTenantID,
+		maxDecompressed: maxDecompressed,
+	}
+}
+
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+
+	// Healthchecks
+	mux.HandleFunc("GET /healthz", s.handleHealthz)
+	mux.HandleFunc("GET /readyz", s.handleReadyz)
+
+	// Edge Agent Protocol v1
+	mux.HandleFunc("POST /v1/events", s.handleIngestEvents)
+	mux.HandleFunc("GET /v1/decisions", s.handleSyncDecisions)
+
+	// Admin API v1 (consumed server-side by Rails BFF Dashboard)
+	mux.HandleFunc("GET /v1/admin/overview", s.requireAdmin(s.handleAdminOverview))
+	mux.HandleFunc("GET /v1/admin/events", s.requireAdmin(s.handleAdminEvents))
+	mux.HandleFunc("GET /v1/admin/decisions", s.requireAdmin(s.handleAdminListDecisions))
+	mux.HandleFunc("POST /v1/admin/decisions", s.requireAdmin(s.handleAdminCreateDecision))
+	mux.HandleFunc("DELETE /v1/admin/decisions/{id}", s.requireAdmin(s.handleAdminDeleteDecision))
+	mux.HandleFunc("GET /v1/admin/rules", s.requireAdmin(s.handleAdminListRules))
+	mux.HandleFunc("PATCH /v1/admin/rules/{id}", s.requireAdmin(s.handleAdminUpdateRule))
+	mux.HandleFunc("GET /v1/admin/allowlist", s.requireAdmin(s.handleAdminListAllowlist))
+	mux.HandleFunc("POST /v1/admin/allowlist", s.requireAdmin(s.handleAdminCreateAllowlist))
+	mux.HandleFunc("DELETE /v1/admin/allowlist/{id}", s.requireAdmin(s.handleAdminDeleteAllowlist))
+	mux.HandleFunc("GET /v1/admin/agents", s.requireAdmin(s.handleAdminListAgents))
+	mux.HandleFunc("POST /v1/admin/agents", s.requireAdmin(s.handleAdminCreateAgent))
+
+	return s.securityHeaders(mux)
+}
+
+func (s *Server) securityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Cache-Control", "no-store")
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (s *Server) handleReadyz(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+	defer cancel()
+	if err := s.store.Ping(ctx); err != nil {
+		writeError(w, http.StatusServiceUnavailable, "database unavailable")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ready"})
+}
+
+func (s *Server) handleIngestEvents(w http.ResponseWriter, r *http.Request) {
+	ident, err := s.auth.ValidateAgent(r.Context(), r.Header.Get("Authorization"))
+	if err != nil {
+		s.recorder.IncIngestBatch("unauthorized")
+		writeError(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+
+	if !s.auth.AllowRate(ident.AgentID, ident.MaxEventsPerMin) {
+		s.recorder.IncIngestBatch("rate_limited")
+		w.Header().Set("Retry-After", "5")
+		writeError(w, http.StatusTooManyRequests, "rate limit exceeded")
+		return
+	}
+
+	var reader io.Reader = io.LimitReader(r.Body, s.maxDecompressed+1)
+	if strings.EqualFold(r.Header.Get("Content-Encoding"), "gzip") {
+		gz, err := gzip.NewReader(io.LimitReader(r.Body, s.maxDecompressed))
+		if err != nil {
+			s.recorder.IncIngestBatch("bad_gzip")
+			writeError(w, http.StatusBadRequest, "invalid gzip payload")
+			return
+		}
+		defer gz.Close()
+		reader = io.LimitReader(gz, s.maxDecompressed+1)
+	}
+
+	raw, err := io.ReadAll(reader)
+	if err != nil {
+		s.recorder.IncIngestBatch("read_error")
+		writeError(w, http.StatusBadRequest, "failed to read body")
+		return
+	}
+	if int64(len(raw)) > s.maxDecompressed {
+		s.recorder.IncIngestBatch("too_large")
+		writeError(w, http.StatusRequestEntityTooLarge, "payload exceeds size limit")
+		return
+	}
+
+	var batch protocol.EventBatch
+	if err := json.Unmarshal(raw, &batch); err != nil {
+		s.recorder.IncIngestBatch("bad_json")
+		writeError(w, http.StatusBadRequest, "invalid json payload")
+		return
+	}
+
+	if s.pipeline != nil {
+		s.pipeline.Submit(ingest.EnrichedBatch{
+			TenantID: ident.TenantID,
+			AgentID:  ident.AgentID,
+			Batch:    batch,
+		})
+	}
+	go s.store.TouchAgent(context.Background(), ident.AgentID, 0)
+
+	s.recorder.IncIngestBatch("accepted")
+	writeJSON(w, http.StatusAccepted, map[string]bool{"accepted": true})
+}
+
+func (s *Server) handleSyncDecisions(w http.ResponseWriter, r *http.Request) {
+	ident, err := s.auth.ValidateAgent(r.Context(), r.Header.Get("Authorization"))
+	if err != nil {
+		writeError(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+
+	since, _ := strconv.ParseInt(r.URL.Query().Get("since"), 10, 64)
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	if limit <= 0 || limit > 5000 {
+		limit = 1000
+	}
+
+	resp, err := s.store.GetDecisionDelta(r.Context(), ident.TenantID, ident.UseGlobalFeed, since, limit)
+	if err != nil {
+		s.logger.Error("sync decisions query failed", "err", err)
+		writeError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+
+	s.recorder.IncSyncRequest(resp.Reset)
+	go s.store.TouchAgent(context.Background(), ident.AgentID, resp.NextCursor)
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) requireAdmin(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !s.auth.ValidateAdmin(r.Header.Get("Authorization")) {
+			writeError(w, http.StatusUnauthorized, "unauthorized")
+			return
+		}
+		next(w, r)
+	}
+}
+
+func (s *Server) tenantForAdmin(r *http.Request) string {
+	if tid := strings.TrimSpace(r.Header.Get("X-Tenant-ID")); tid != "" {
+		return tid
+	}
+	return s.defaultTenantID
+}
+
+func (s *Server) handleAdminOverview(w http.ResponseWriter, r *http.Request) {
+	stats, err := s.store.GetOverview(r.Context(), s.tenantForAdmin(r))
+	if err != nil {
+		s.logger.Error("admin overview failed", "err", err)
+		writeError(w, http.StatusInternalServerError, "failed to load overview")
+		return
+	}
+	writeJSON(w, http.StatusOK, stats)
+}
+
+func (s *Server) handleAdminEvents(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	limit, _ := strconv.Atoi(q.Get("limit"))
+	blockedOnly := q.Get("blocked") == "true" || q.Get("blocked") == "1"
+
+	rows, err := s.store.ListTrafficEvents(r.Context(), s.tenantForAdmin(r), q.Get("ip"), q.Get("host"), blockedOnly, limit)
+	if err != nil {
+		s.logger.Error("admin list events failed", "err", err)
+		writeError(w, http.StatusInternalServerError, "failed to load events")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"events": rows})
+}
+
+func (s *Server) handleAdminListDecisions(w http.ResponseWriter, r *http.Request) {
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	items, err := s.store.ListDecisions(r.Context(), s.tenantForAdmin(r), limit)
+	if err != nil {
+		s.logger.Error("admin list decisions failed", "err", err)
+		writeError(w, http.StatusInternalServerError, "failed to load decisions")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"decisions": items})
+}
+
+func (s *Server) handleAdminCreateDecision(w http.ResponseWriter, r *http.Request) {
+	var req protocol.CreateDecisionRequest
+	if err := decodeJSONBody(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+
+	item, err := s.decisionsSvc.UpsertBan(
+		r.Context(),
+		s.tenantForAdmin(r),
+		req.TargetType,
+		req.TargetValue,
+		req.StatusCode,
+		req.Reason,
+		false,
+		req.DurationSec,
+	)
+	if err != nil {
+		if errors.Is(err, decisions.ErrAllowlisted) {
+			writeError(w, http.StatusConflict, "target is protected by allowlist")
+			return
+		}
+		writeError(w, http.StatusBadRequest, "invalid target or parameters")
+		return
+	}
+	writeJSON(w, http.StatusCreated, item)
+}
+
+func (s *Server) handleAdminDeleteDecision(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeError(w, http.StatusBadRequest, "invalid decision id")
+		return
+	}
+	if err := s.decisionsSvc.Unban(r.Context(), s.tenantForAdmin(r), id); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "decision not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "failed to unban decision")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"unbanned": true})
+}
+
+func (s *Server) handleAdminListRules(w http.ResponseWriter, r *http.Request) {
+	items, err := s.store.ListRules(r.Context(), s.tenantForAdmin(r))
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to load rules")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"rules": items})
+}
+
+func (s *Server) handleAdminUpdateRule(w http.ResponseWriter, r *http.Request) {
+	ruleID := strings.TrimSpace(r.PathValue("id"))
+	if ruleID == "" {
+		writeError(w, http.StatusBadRequest, "invalid rule id")
+		return
+	}
+	var req protocol.UpdateRuleRequest
+	if err := decodeJSONBody(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	tenantID := s.tenantForAdmin(r)
+	updated, err := s.store.UpdateRule(r.Context(), tenantID, ruleID, req)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "rule not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "failed to update rule")
+		return
+	}
+	if s.engine != nil {
+		s.engine.InvalidateRules(tenantID)
+	}
+	writeJSON(w, http.StatusOK, updated)
+}
+
+func (s *Server) handleAdminListAllowlist(w http.ResponseWriter, r *http.Request) {
+	items, err := s.store.ListAllowlist(r.Context(), s.tenantForAdmin(r))
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to load allowlist")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"allowlist": items})
+}
+
+func (s *Server) handleAdminCreateAllowlist(w http.ResponseWriter, r *http.Request) {
+	var req protocol.CreateAllowlistRequest
+	if err := decodeJSONBody(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	tType := strings.ToLower(strings.TrimSpace(req.TargetType))
+	tVal := strings.ToLower(strings.TrimSpace(req.TargetValue))
+	canonical, cidr, err := storage.ParseTarget(tType, tVal)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid target")
+		return
+	}
+	item, err := s.store.AddAllowlist(r.Context(), s.tenantForAdmin(r), tType, canonical, cidr, strings.TrimSpace(req.Note))
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to add allowlist entry")
+		return
+	}
+	writeJSON(w, http.StatusCreated, item)
+}
+
+func (s *Server) handleAdminDeleteAllowlist(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeError(w, http.StatusBadRequest, "invalid allowlist id")
+		return
+	}
+	if err := s.store.DeleteAllowlist(r.Context(), s.tenantForAdmin(r), id); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "allowlist entry not found or system-protected")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "failed to delete allowlist entry")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
+}
+
+func (s *Server) handleAdminListAgents(w http.ResponseWriter, r *http.Request) {
+	items, err := s.store.ListAgents(r.Context(), s.tenantForAdmin(r))
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to load agents")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"agents": items})
+}
+
+func (s *Server) handleAdminCreateAgent(w http.ResponseWriter, r *http.Request) {
+	var req protocol.CreateAgentRequest
+	if err := decodeJSONBody(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	name := strings.TrimSpace(req.Name)
+	if name == "" || len(name) > 80 {
+		writeError(w, http.StatusBadRequest, "invalid agent name")
+		return
+	}
+	resp, err := s.store.CreateAgent(r.Context(), s.tenantForAdmin(r), name, strings.TrimSpace(req.AgentType))
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to create agent")
+		return
+	}
+	writeJSON(w, http.StatusCreated, resp)
+}
+
+func decodeJSONBody(r *http.Request, dst any) error {
+	dec := json.NewDecoder(io.LimitReader(r.Body, 1<<20))
+	dec.DisallowUnknownFields()
+	return dec.Decode(dst)
+}
+
+func writeJSON(w http.ResponseWriter, status int, payload any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(payload)
+}
+
+func writeError(w http.ResponseWriter, status int, msg string) {
+	writeJSON(w, status, map[string]string{"error": msg})
+}

@@ -1,0 +1,128 @@
+package api
+
+import (
+	"bytes"
+	"compress/gzip"
+	"context"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/getSynapside/guard/backend/internal/auth"
+	"github.com/getSynapside/guard/backend/internal/decisions"
+	"github.com/getSynapside/guard/backend/internal/metrics"
+	"github.com/getSynapside/guard/backend/internal/protocol"
+)
+
+type stubStore struct{}
+
+func (stubStore) Ping(context.Context) error                                              { return nil }
+func (stubStore) TouchAgent(context.Context, string, int64)                               {}
+func (stubStore) GetDecisionDelta(context.Context, string, bool, int64, int) (*protocol.DecisionsResponse, error) {
+	return &protocol.DecisionsResponse{NextCursor: 1, Reset: true, ServerTime: time.Now().Unix(), Changes: []protocol.DecisionChange{}}, nil
+}
+func (stubStore) GetOverview(context.Context, string) (*protocol.OverviewStats, error) {
+	return &protocol.OverviewStats{ActiveBans: 2, TotalRequests: 100}, nil
+}
+func (stubStore) ListTrafficEvents(context.Context, string, string, string, bool, int) ([]protocol.TrafficEventRow, error) {
+	return nil, nil
+}
+func (stubStore) ListDecisions(context.Context, string, int) ([]protocol.DecisionItem, error) {
+	return nil, nil
+}
+func (stubStore) ListAllowlist(context.Context, string) ([]protocol.AllowlistItem, error) {
+	return nil, nil
+}
+func (stubStore) AddAllowlist(context.Context, string, string, string, *string, string) (*protocol.AllowlistItem, error) {
+	return &protocol.AllowlistItem{}, nil
+}
+func (stubStore) DeleteAllowlist(context.Context, string, int64) error { return nil }
+func (stubStore) ListRules(context.Context, string) ([]protocol.RuleItem, error) {
+	return nil, nil
+}
+func (stubStore) UpdateRule(context.Context, string, string, protocol.UpdateRuleRequest) (*protocol.RuleItem, error) {
+	return &protocol.RuleItem{}, nil
+}
+func (stubStore) ListAgents(context.Context, string) ([]protocol.AgentItem, error) { return nil, nil }
+func (stubStore) CreateAgent(context.Context, string, string, string) (*protocol.CreateAgentResponse, error) {
+	return &protocol.CreateAgentResponse{}, nil
+}
+func (stubStore) IsAllowlisted(_ context.Context, _, _, val string, _ *string) (bool, error) {
+	return val == "127.0.0.1", nil
+}
+func (stubStore) UpsertTenantBan(_ context.Context, _, tt, tv string, _ *string, sc int, r string, dr bool, _ *time.Time) (*protocol.DecisionItem, error) {
+	return &protocol.DecisionItem{ID: 1, TargetType: tt, TargetValue: tv, StatusCode: sc, Reason: r, DryRun: dr}, nil
+}
+func (stubStore) UpsertGlobalBan(_ context.Context, tt, tv string, _ *string, sc int, r string, _ *time.Time) (*protocol.DecisionItem, error) {
+	return &protocol.DecisionItem{ID: 2, Scope: "global", TargetType: tt, TargetValue: tv, StatusCode: sc, Reason: r}, nil
+}
+func (stubStore) UnbanDecision(context.Context, string, int64) error { return nil }
+
+func TestAPIAuthGzipBombAndAdmin(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	agentKey := "tg_live_unit_test_agent_key"
+	adminKey := "unit_test_admin_key"
+
+	authenticator := auth.NewAuthenticator(adminKey, func(_ context.Context, keyHash string) (*auth.AgentIdentity, error) {
+		if keyHash == auth.HashKey(agentKey) {
+			return &auth.AgentIdentity{AgentID: "a1", TenantID: "t1", Name: "test", MaxEventsPerMin: 6000}, nil
+		}
+		return nil, http.ErrNoCookie
+	})
+
+	store := stubStore{}
+	decSvc := decisions.NewService(store, logger)
+	// Use small 1 KB limit to test gzip bomb rejection cleanly
+	srv := NewServer(store, authenticator, nil, decSvc, nil, metrics.NoopRecorder{}, logger, "t1", 1024)
+	handler := srv.Handler()
+
+	// 1. Unauthorized POST /v1/events -> 401
+	req := httptest.NewRequest(http.MethodPost, "/v1/events", strings.NewReader(`{}`))
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401, got %d", rec.Code)
+	}
+
+	// 2. Gzip bomb exceeding 1 KB -> 413 Request Entity Too Large
+	var gzBuf bytes.Buffer
+	gz := gzip.NewWriter(&gzBuf)
+	_, _ = gz.Write([]byte(strings.Repeat("A", 4096)))
+	_ = gz.Close()
+
+	reqBomb := httptest.NewRequest(http.MethodPost, "/v1/events", &gzBuf)
+	reqBomb.Header.Set("Authorization", "Bearer "+agentKey)
+	reqBomb.Header.Set("Content-Encoding", "gzip")
+	recBomb := httptest.NewRecorder()
+	handler.ServeHTTP(recBomb, reqBomb)
+	if recBomb.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("expected 413 for gzip bomb, got %d", recBomb.Code)
+	}
+
+	// 3. Valid Admin Overview with security headers
+	reqAdmin := httptest.NewRequest(http.MethodGet, "/v1/admin/overview", nil)
+	reqAdmin.Header.Set("Authorization", "Bearer "+adminKey)
+	recAdmin := httptest.NewRecorder()
+	handler.ServeHTTP(recAdmin, reqAdmin)
+	if recAdmin.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", recAdmin.Code)
+	}
+	if recAdmin.Header().Get("X-Frame-Options") != "DENY" || recAdmin.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatalf("missing security headers: %+v", recAdmin.Header())
+	}
+
+	// 4. Admin ban on allowlisted IP -> 409 Conflict
+	body, _ := json.Marshal(protocol.CreateDecisionRequest{TargetType: "ip", TargetValue: "127.0.0.1", StatusCode: 403})
+	reqBan := httptest.NewRequest(http.MethodPost, "/v1/admin/decisions", bytes.NewReader(body))
+	reqBan.Header.Set("Authorization", "Bearer "+adminKey)
+	recBan := httptest.NewRecorder()
+	handler.ServeHTTP(recBan, reqBan)
+	if recBan.Code != http.StatusConflict {
+		t.Fatalf("expected 409 for allowlisted IP, got %d", recBan.Code)
+	}
+}
