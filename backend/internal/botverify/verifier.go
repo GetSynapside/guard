@@ -15,11 +15,12 @@ import (
 )
 
 const (
-	defaultDNSTimeout = 800 * time.Millisecond
-	positiveCacheTTL  = 1 * time.Hour
-	negativeCacheTTL  = 10 * time.Minute
-	maxCacheEntries   = 4096
-	maxFeedBodyBytes  = 1 << 20 // 1 MB
+	defaultDNSTimeout   = 400 * time.Millisecond
+	positiveCacheTTL    = 1 * time.Hour
+	negativeCacheTTL    = 10 * time.Minute
+	maxCacheEntries     = 4096
+	maxFeedBodyBytes    = 1 << 20 // 1 MB
+	maxDNSLookupsPerSec = 20
 )
 
 // DNSResolver abstracts reverse and forward DNS lookups for deterministic testing.
@@ -70,6 +71,10 @@ type Verifier struct {
 
 	cacheMu sync.RWMutex
 	cache   map[cacheKey]cacheEntry
+
+	dnsRateMu    sync.Mutex
+	dnsRateSec   int64
+	dnsRateCount int
 }
 
 // NewVerifier initializes a Verifier with embedded official CIDRs and system DNS.
@@ -172,7 +177,10 @@ func (v *Verifier) Verify(ctx context.Context, rawIP, ua string) (string, bool) 
 		return "", false
 	}
 
-	// 3. Perform Forward-Confirmed Reverse DNS (PTR -> suffix check -> A/AAAA forward match)
+	// 3. Guard against DNS-lookup DoS under spoofed UA floods, then run FCrDNS
+	if !v.allowDNSLookup(now.Unix()) {
+		return "", false
+	}
 	verified := v.verifyFCrDNS(ctx, ip, provider)
 	ttl := negativeCacheTTL
 	if verified {
@@ -265,6 +273,20 @@ func hasAllowedSuffix(fqdn string, suffixes []string) bool {
 		}
 	}
 	return false
+}
+
+func (v *Verifier) allowDNSLookup(nowSec int64) bool {
+	v.dnsRateMu.Lock()
+	defer v.dnsRateMu.Unlock()
+	if v.dnsRateSec != nowSec {
+		v.dnsRateSec = nowSec
+		v.dnsRateCount = 0
+	}
+	if v.dnsRateCount >= maxDNSLookupsPerSec {
+		return false
+	}
+	v.dnsRateCount++
+	return true
 }
 
 func (v *Verifier) storeCache(ck cacheKey, verified bool, expiresAt, now time.Time) {

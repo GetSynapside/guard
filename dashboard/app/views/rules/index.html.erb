@@ -189,11 +189,13 @@
                 <%= f.check_box :enabled, { checked: rule["enabled"], class: "toggle toggle-sm" }, "1", "0" %>
                 <span>Enabled</span>
               </label>
-              <label class="label cursor-pointer gap-2 text-sm">
-                <%= f.hidden_field :dry_run, value: "0" %>
-                <%= f.check_box :dry_run, { checked: rule["dry_run"], class: "toggle toggle-sm" }, "1", "0" %>
-                <span>Dry Run</span>
-              </label>
+              <% unless rule["rule_key"] == "good_bots_protection" || rule["rule_key"] == "ai_scraper" %>
+                <label class="label cursor-pointer gap-2 text-sm">
+                  <%= f.hidden_field :dry_run, value: "0" %>
+                  <%= f.check_box :dry_run, { checked: rule["dry_run"], class: "toggle toggle-sm" }, "1", "0" %>
+                  <span>Dry Run</span>
+                </label>
+              <% end %>
             </div>
             <div class="flex items-center gap-2">
               <% if rule["is_custom"] %>

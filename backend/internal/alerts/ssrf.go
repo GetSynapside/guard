@@ -16,6 +16,7 @@ import (
 
 var (
 	cgnatPrefix        = netip.MustParsePrefix("100.64.0.0/10")
+	thisNetworkPrefix  = netip.MustParsePrefix("0.0.0.0/8")
 	telegramTokenRegex = regexp.MustCompile(`^[0-9]{5,16}:[A-Za-z0-9_-]{20,64}$`)
 	telegramChatRegex  = regexp.MustCompile(`^(-?[0-9]{4,20}|@[A-Za-z0-9_]{5,32})$`)
 )
@@ -154,7 +155,8 @@ func IsBlockedIP(ip netip.Addr) bool {
 		ip.IsLinkLocalMulticast() ||
 		ip.IsMulticast() ||
 		ip.IsUnspecified() ||
-		cgnatPrefix.Contains(ip)
+		cgnatPrefix.Contains(ip) ||
+		thisNetworkPrefix.Contains(ip)
 }
 
 // NewSSRFSafeHTTPClient creates an HTTP client that disables redirects, requires TLS 1.2+,

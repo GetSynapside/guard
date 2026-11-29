@@ -571,7 +571,8 @@ func (s *Server) handleAdminCreateAlert(w http.ResponseWriter, r *http.Request) 
 	tenantID := s.tenantForAdmin(r)
 	item, err := s.alertStore.CreateAlertChannel(r.Context(), tenantID, req)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		s.logger.Warn("create alert channel rejected", "err", err)
+		writeError(w, http.StatusBadRequest, "invalid alert channel configuration")
 		return
 	}
 	if s.alertNotifier != nil {

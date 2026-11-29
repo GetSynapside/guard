@@ -12,6 +12,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -367,9 +368,15 @@ func sanitizeDeliveryError(err error) string {
 	if err == nil {
 		return ""
 	}
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) && urlErr.Err != nil {
+		err = urlErr.Err
+	}
 	msg := err.Error()
-	// Strip URL/token details if wrapped inside net/url errors
 	if idx := strings.Index(msg, "https://"); idx >= 0 {
+		msg = msg[:idx] + "[redacted-url]"
+	}
+	if idx := strings.Index(msg, "http://"); idx >= 0 {
 		msg = msg[:idx] + "[redacted-url]"
 	}
 	if len(msg) > 160 {
