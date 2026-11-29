@@ -1,15 +1,102 @@
 <div>
-  <h1 class="text-2xl font-bold">Detection Rules (Layer 1)</h1>
-  <p class="text-sm text-base-content/60">Real-time in-memory rules evaluated per tenant. Enable Dry-Run (Shadow Mode) to audit without blocking.</p>
+  <h1 class="text-2xl font-bold">Detection Rules (Layer 1 &amp; Edge Burst)</h1>
+  <p class="text-sm text-base-content/60">Real-time rules evaluated per tenant, host, method, and route prefix. Synced policies also enforce sub-second burst limits in the Traefik plugin.</p>
+</div>
+
+<div class="card bg-base-100 border border-base-300 shadow-sm">
+  <div class="card-body space-y-4">
+    <div>
+      <h2 class="card-title text-base">Create Scoped Route Rule</h2>
+      <p class="text-xs text-base-content/60">Protect specific Coolify apps or sensitive routes (e.g. <code>POST /api/login</code>, <code>POST /api/ai/</code>) while ignoring static assets.</p>
+    </div>
+
+    <%= form_with url: rules_path, method: :post, class: "grid grid-cols-1 md:grid-cols-4 gap-3 items-end" do |f| %>
+      <div>
+        <label class="label text-xs">Rule Name</label>
+        <%= f.text_field :name, required: true, placeholder: "AI Prompt Rate Limit", class: "input input-sm w-full" %>
+      </div>
+      <div>
+        <label class="label text-xs">Rule Mode</label>
+        <%= f.select :rule_mode, [["Request Rate", "rate"], ["Auth Failures (401/403)", "auth_fail"], ["404 Burst", "404_burst"]], {}, class: "select select-sm w-full" %>
+      </div>
+      <div>
+        <label class="label text-xs">Hosts (comma-separated)</label>
+        <%= f.text_field :hosts, placeholder: "api.example.com, *.app.local", class: "input input-sm w-full font-mono" %>
+      </div>
+      <div>
+        <label class="label text-xs">Methods (comma-separated)</label>
+        <%= f.text_field :methods, placeholder: "POST, PUT", class: "input input-sm w-full font-mono" %>
+      </div>
+
+      <div class="md:col-span-2">
+        <label class="label text-xs">Path Prefixes</label>
+        <%= f.text_field :path_prefixes, placeholder: "/api/login, /api/ai/", class: "input input-sm w-full font-mono" %>
+      </div>
+      <div class="md:col-span-2">
+        <label class="label text-xs">Exclude Path Prefixes (skip burst count)</label>
+        <%= f.text_field :exclude_path_prefixes, placeholder: "/assets/, /_next/static/, /favicon.ico", class: "input input-sm w-full font-mono" %>
+      </div>
+
+      <div>
+        <label class="label text-xs">Backend Threshold</label>
+        <%= f.number_field :threshold, value: 20, min: 1, class: "input input-sm w-full" %>
+      </div>
+      <div>
+        <label class="label text-xs">Window (sec)</label>
+        <%= f.number_field :window_sec, value: 60, min: 1, class: "input input-sm w-full" %>
+      </div>
+      <div>
+        <label class="label text-xs">Edge Burst Limit (0 = inherit)</label>
+        <%= f.number_field :local_burst_limit, value: 15, min: 0, class: "input input-sm w-full" %>
+      </div>
+      <div>
+        <label class="label text-xs">Edge Burst Window (sec)</label>
+        <%= f.number_field :local_burst_window_sec, value: 5, min: 1, class: "input input-sm w-full" %>
+      </div>
+
+      <div>
+        <label class="label text-xs">Ban Duration (sec)</label>
+        <%= f.number_field :ban_duration_sec, value: 1800, min: 0, class: "input input-sm w-full" %>
+      </div>
+      <div>
+        <label class="label text-xs">HTTP Status</label>
+        <%= f.select :status_code, [["429 Too Many Requests", 429], ["403 Forbidden", 403]], {}, class: "select select-sm w-full" %>
+      </div>
+      <div class="flex items-center gap-4 h-8">
+        <label class="label cursor-pointer gap-2 text-sm">
+          <%= f.hidden_field :enabled, value: "0" %>
+          <%= f.check_box :enabled, { checked: true, class: "toggle toggle-sm" }, "1", "0" %>
+          <span>Enabled</span>
+        </label>
+        <label class="label cursor-pointer gap-2 text-sm">
+          <%= f.hidden_field :dry_run, value: "0" %>
+          <%= f.check_box :dry_run, { checked: false, class: "toggle toggle-sm" }, "1", "0" %>
+          <span>Dry Run</span>
+        </label>
+      </div>
+      <div>
+        <%= f.submit "Create Rule", class: "btn btn-primary btn-sm w-full" %>
+      </div>
+    <% end %>
+  </div>
 </div>
 
 <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
   <% @rules.each do |rule| %>
+    <% cfg = rule["config"] || {} %>
     <div class="card bg-base-100 border border-base-300 shadow-sm">
       <div class="card-body space-y-3">
-        <div class="flex items-center justify-between">
-          <h2 class="card-title text-base font-mono"><%= rule["rule_key"] %></h2>
-          <div class="flex gap-2">
+        <div class="flex items-start justify-between gap-2">
+          <div>
+            <h2 class="card-title text-base font-mono"><%= rule["rule_key"] %></h2>
+            <% if rule["description"].present? %>
+              <p class="text-xs text-base-content/60"><%= rule["description"] %></p>
+            <% end %>
+          </div>
+          <div class="flex flex-wrap gap-1 justify-end">
+            <% if rule["is_custom"] %>
+              <span class="badge badge-secondary badge-soft badge-sm">custom</span>
+            <% end %>
             <% if rule["enabled"] %>
               <span class="badge badge-success badge-soft badge-sm">enabled</span>
             <% else %>
@@ -22,14 +109,48 @@
         </div>
 
         <%= form_with url: rule_path(rule["id"]), method: :patch, class: "space-y-3" do |f| %>
-          <div class="grid grid-cols-2 gap-3">
+          <%= f.hidden_field :include_config, value: "1" %>
+          <%= f.hidden_field :rule_mode, value: cfg["rule_mode"] if cfg["rule_mode"].present? %>
+
+          <div class="grid grid-cols-2 sm:grid-cols-3 gap-3">
             <div>
-              <label class="label text-xs">Threshold (in <%= rule["window_sec"] %>s)</label>
+              <label class="label text-xs">Threshold</label>
               <%= f.number_field :threshold, value: rule["threshold"], min: 1, class: "input input-sm w-full" %>
             </div>
             <div>
+              <label class="label text-xs">Window (sec)</label>
+              <%= f.number_field :window_sec, value: rule["window_sec"], min: 1, class: "input input-sm w-full" %>
+            </div>
+            <div>
               <label class="label text-xs">Ban Duration (sec)</label>
-              <%= f.number_field :ban_duration_sec, value: rule["ban_duration_sec"], min: 60, class: "input input-sm w-full" %>
+              <%= f.number_field :ban_duration_sec, value: rule["ban_duration_sec"], min: 0, class: "input input-sm w-full" %>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label class="label text-xs">Hosts</label>
+              <%= f.text_field :hosts, value: Array(cfg["hosts"]).join(", "), placeholder: "all hosts", class: "input input-xs w-full font-mono" %>
+            </div>
+            <div>
+              <label class="label text-xs">Methods</label>
+              <%= f.text_field :methods, value: Array(cfg["methods"]).join(", "), placeholder: "all methods", class: "input input-xs w-full font-mono" %>
+            </div>
+            <div>
+              <label class="label text-xs">Path Prefixes</label>
+              <%= f.text_field :path_prefixes, value: Array(cfg["path_prefixes"]).join(", "), placeholder: "/api/", class: "input input-xs w-full font-mono" %>
+            </div>
+            <div>
+              <label class="label text-xs">Exclude Prefixes</label>
+              <%= f.text_field :exclude_path_prefixes, value: Array(cfg["exclude_path_prefixes"]).join(", "), placeholder: "/assets/", class: "input input-xs w-full font-mono" %>
+            </div>
+            <div>
+              <label class="label text-xs">Edge Burst Limit (0 = default)</label>
+              <%= f.number_field :local_burst_limit, value: cfg["local_burst_limit"].to_i, min: 0, class: "input input-xs w-full" %>
+            </div>
+            <div>
+              <label class="label text-xs">Edge Burst Window (sec)</label>
+              <%= f.number_field :local_burst_window_sec, value: (cfg["local_burst_window_sec"].to_i > 0 ? cfg["local_burst_window_sec"].to_i : 5), min: 1, class: "input input-xs w-full" %>
             </div>
           </div>
 
@@ -46,8 +167,30 @@
                 <span>Dry Run</span>
               </label>
             </div>
-            <%= f.submit "Save", class: "btn btn-sm" %>
+            <div class="flex items-center gap-2">
+              <% if rule["is_custom"] %>
+                <button type="button" class="btn btn-xs btn-ghost text-error"
+                        data-action="click->modal#open"
+                        data-modal-target="delete-rule-modal-<%= rule["id"] %>">
+                  Delete
+                </button>
+              <% end %>
+              <%= f.submit "Save", class: "btn btn-sm" %>
+            </div>
           </div>
+        <% end %>
+
+        <% if rule["is_custom"] %>
+          <dialog id="delete-rule-modal-<%= rule["id"] %>" class="modal text-left" aria-labelledby="delete-rule-title-<%= rule["id"] %>">
+            <div class="modal-box">
+              <h1 id="delete-rule-title-<%= rule["id"] %>" class="font-bold text-lg">Delete Custom Rule</h1>
+              <p class="py-3 text-sm">Delete scoped rule <span class="font-mono font-semibold"><%= rule["rule_key"] %></span>? Edge bouncers will stop enforcing its burst policy on their next sync.</p>
+              <div class="modal-action">
+                <form method="dialog"><button class="btn btn-sm" autofocus>Cancel</button></form>
+                <%= button_to "Confirm Delete", rule_path(rule["id"]), method: :delete, class: "btn btn-error btn-sm" %>
+              </div>
+            </div>
+          </dialog>
         <% end %>
       </div>
     </div>

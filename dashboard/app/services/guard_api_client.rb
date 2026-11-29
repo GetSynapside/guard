@@ -55,8 +55,16 @@ class GuardApiClient
     request(:get, "/v1/admin/rules").fetch("rules", [])
   end
 
+  def create_rule(attrs)
+    request(:post, "/v1/admin/rules", body: attrs)
+  end
+
   def update_rule(id, attrs)
     request(:patch, "/v1/admin/rules/#{URI.encode_uri_component(id.to_s)}", body: attrs)
+  end
+
+  def delete_rule(id)
+    request(:delete, "/v1/admin/rules/#{URI.encode_uri_component(id.to_s)}")
   end
 
   def allowlist

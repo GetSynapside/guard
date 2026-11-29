@@ -2,8 +2,12 @@ package storage
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"net/netip"
+	"strings"
 	"time"
 
 	"github.com/getSynapside/guard/backend/internal/auth"
@@ -309,10 +313,10 @@ func (s *Store) DeleteAllowlist(ctx context.Context, tenantID string, id int64) 
 
 func (s *Store) ListRules(ctx context.Context, tenantID string) ([]protocol.RuleItem, error) {
 	rows, err := s.Pool.Query(ctx, `
-		SELECT id::text, rule_key, enabled, dry_run, threshold, window_sec, ban_duration_sec, status_code, updated_at
+		SELECT id::text, rule_key, is_custom, description, enabled, dry_run, threshold, window_sec, ban_duration_sec, status_code, config_json, updated_at
 		FROM rules
 		WHERE tenant_id = $1::uuid
-		ORDER BY rule_key ASC
+		ORDER BY is_custom ASC, rule_key ASC
 	`, tenantID)
 	if err != nil {
 		return nil, err
@@ -322,34 +326,281 @@ func (s *Store) ListRules(ctx context.Context, tenantID string) ([]protocol.Rule
 	var out []protocol.RuleItem
 	for rows.Next() {
 		var r protocol.RuleItem
-		if err := rows.Scan(&r.ID, &r.RuleKey, &r.Enabled, &r.DryRun, &r.Threshold, &r.WindowSec, &r.BanDurationSec, &r.StatusCode, &r.UpdatedAt); err != nil {
+		var rawCfg []byte
+		if err := rows.Scan(&r.ID, &r.RuleKey, &r.IsCustom, &r.Description, &r.Enabled, &r.DryRun, &r.Threshold, &r.WindowSec, &r.BanDurationSec, &r.StatusCode, &rawCfg, &r.UpdatedAt); err != nil {
 			return nil, err
+		}
+		if len(rawCfg) > 0 {
+			_ = json.Unmarshal(rawCfg, &r.Config)
 		}
 		out = append(out, r)
 	}
 	return out, rows.Err()
 }
 
-func (s *Store) UpdateRule(ctx context.Context, tenantID, ruleID string, req protocol.UpdateRuleRequest) (*protocol.RuleItem, error) {
+func (s *Store) CreateRule(ctx context.Context, tenantID string, req protocol.CreateRuleRequest) (*protocol.RuleItem, error) {
+	name := strings.TrimSpace(req.Name)
+	if name == "" || len(name) > 80 {
+		return nil, fmt.Errorf("invalid rule name")
+	}
+	if req.Threshold <= 0 || req.Threshold > 1000000 {
+		return nil, fmt.Errorf("threshold must be between 1 and 1000000")
+	}
+	if req.WindowSec <= 0 || req.WindowSec > 86400 {
+		return nil, fmt.Errorf("window_sec must be between 1 and 86400")
+	}
+	if req.BanDurationSec < 0 || req.BanDurationSec > 31536000 {
+		return nil, fmt.Errorf("ban_duration_sec must be between 0 and 31536000")
+	}
+	statusCode := req.StatusCode
+	if statusCode != 403 && statusCode != 429 {
+		statusCode = 429
+	}
+	normCfg, err := ValidateAndNormalizeRuleConfig(req.Config)
+	if err != nil {
+		return nil, err
+	}
+	cfgBytes, err := json.Marshal(normCfg)
+	if err != nil {
+		return nil, err
+	}
+	slug, err := buildCustomRuleKey(name)
+	if err != nil {
+		return nil, err
+	}
+	desc := strings.TrimSpace(req.Description)
+	if desc == "" {
+		desc = name
+	}
+	if len(desc) > 240 {
+		desc = desc[:240]
+	}
+
 	var r protocol.RuleItem
-	err := s.Pool.QueryRow(ctx, `
-		UPDATE rules SET
-			enabled          = COALESCE($3, enabled),
-			dry_run          = COALESCE($4, dry_run),
-			threshold        = COALESCE($5, threshold),
-			window_sec       = COALESCE($6, window_sec),
-			ban_duration_sec = COALESCE($7, ban_duration_sec),
-			status_code      = COALESCE($8, status_code),
-			updated_at       = NOW()
-		WHERE id = $1::uuid AND tenant_id = $2::uuid
-		RETURNING id::text, rule_key, enabled, dry_run, threshold, window_sec, ban_duration_sec, status_code, updated_at
-	`, ruleID, tenantID, req.Enabled, req.DryRun, req.Threshold, req.WindowSec, req.BanDurationSec, req.StatusCode).Scan(
-		&r.ID, &r.RuleKey, &r.Enabled, &r.DryRun, &r.Threshold, &r.WindowSec, &r.BanDurationSec, &r.StatusCode, &r.UpdatedAt,
+	var rawCfg []byte
+	err = s.Pool.QueryRow(ctx, `
+		INSERT INTO rules (tenant_id, rule_key, is_custom, description, enabled, dry_run, threshold, window_sec, ban_duration_sec, status_code, config_json)
+		VALUES ($1::uuid, $2, TRUE, $3, $4, $5, $6, $7, $8, $9, $10::jsonb)
+		RETURNING id::text, rule_key, is_custom, description, enabled, dry_run, threshold, window_sec, ban_duration_sec, status_code, config_json, updated_at
+	`, tenantID, slug, desc, req.Enabled, req.DryRun, req.Threshold, req.WindowSec, req.BanDurationSec, statusCode, string(cfgBytes)).Scan(
+		&r.ID, &r.RuleKey, &r.IsCustom, &r.Description, &r.Enabled, &r.DryRun, &r.Threshold, &r.WindowSec, &r.BanDurationSec, &r.StatusCode, &rawCfg, &r.UpdatedAt,
 	)
 	if err != nil {
 		return nil, err
 	}
+	if len(rawCfg) > 0 {
+		_ = json.Unmarshal(rawCfg, &r.Config)
+	}
 	return &r, nil
+}
+
+func (s *Store) UpdateRule(ctx context.Context, tenantID, ruleID string, req protocol.UpdateRuleRequest) (*protocol.RuleItem, error) {
+	if req.Threshold != nil && (*req.Threshold <= 0 || *req.Threshold > 1000000) {
+		return nil, fmt.Errorf("invalid threshold")
+	}
+	if req.WindowSec != nil && (*req.WindowSec <= 0 || *req.WindowSec > 86400) {
+		return nil, fmt.Errorf("invalid window_sec")
+	}
+	if req.BanDurationSec != nil && (*req.BanDurationSec < 0 || *req.BanDurationSec > 31536000) {
+		return nil, fmt.Errorf("invalid ban_duration_sec")
+	}
+	if req.StatusCode != nil && *req.StatusCode != 403 && *req.StatusCode != 429 {
+		return nil, fmt.Errorf("invalid status_code")
+	}
+
+	var cfgJSON *string
+	if req.Config != nil {
+		normCfg, err := ValidateAndNormalizeRuleConfig(*req.Config)
+		if err != nil {
+			return nil, err
+		}
+		b, err := json.Marshal(normCfg)
+		if err != nil {
+			return nil, err
+		}
+		s := string(b)
+		cfgJSON = &s
+	}
+
+	var desc *string
+	if req.Description != nil {
+		d := strings.TrimSpace(*req.Description)
+		if len(d) > 240 {
+			d = d[:240]
+		}
+		desc = &d
+	}
+
+	var r protocol.RuleItem
+	var rawCfg []byte
+	err := s.Pool.QueryRow(ctx, `
+		UPDATE rules SET
+			description      = COALESCE($3, description),
+			enabled          = COALESCE($4, enabled),
+			dry_run          = COALESCE($5, dry_run),
+			threshold        = COALESCE($6, threshold),
+			window_sec       = COALESCE($7, window_sec),
+			ban_duration_sec = COALESCE($8, ban_duration_sec),
+			status_code      = COALESCE($9, status_code),
+			config_json      = COALESCE($10::jsonb, config_json),
+			updated_at       = NOW()
+		WHERE id = $1::uuid AND tenant_id = $2::uuid
+		RETURNING id::text, rule_key, is_custom, description, enabled, dry_run, threshold, window_sec, ban_duration_sec, status_code, config_json, updated_at
+	`, ruleID, tenantID, desc, req.Enabled, req.DryRun, req.Threshold, req.WindowSec, req.BanDurationSec, req.StatusCode, cfgJSON).Scan(
+		&r.ID, &r.RuleKey, &r.IsCustom, &r.Description, &r.Enabled, &r.DryRun, &r.Threshold, &r.WindowSec, &r.BanDurationSec, &r.StatusCode, &rawCfg, &r.UpdatedAt,
+	)
+	if err != nil {
+		return nil, err
+	}
+	if len(rawCfg) > 0 {
+		_ = json.Unmarshal(rawCfg, &r.Config)
+	}
+	return &r, nil
+}
+
+func (s *Store) DeleteRule(ctx context.Context, tenantID, ruleID string) error {
+	ct, err := s.Pool.Exec(ctx, `DELETE FROM rules WHERE id = $1::uuid AND tenant_id = $2::uuid AND is_custom = TRUE`, ruleID, tenantID)
+	if err != nil {
+		return err
+	}
+	if ct.RowsAffected() == 0 {
+		return pgx.ErrNoRows
+	}
+	return nil
+}
+
+// ValidateAndNormalizeRuleConfig validates and canonicalizes RuleConfig filters.
+func ValidateAndNormalizeRuleConfig(cfg protocol.RuleConfig) (protocol.RuleConfig, error) {
+	const maxItems = 32
+	if len(cfg.Hosts) > maxItems || len(cfg.Methods) > maxItems ||
+		len(cfg.PathPrefixes) > maxItems || len(cfg.ExcludePathPrefixes) > maxItems || len(cfg.Bots) > maxItems {
+		return protocol.RuleConfig{}, fmt.Errorf("too many filter items (max %d)", maxItems)
+	}
+
+	out := protocol.RuleConfig{
+		RuleMode:            strings.ToLower(strings.TrimSpace(cfg.RuleMode)),
+		ActionMode:          strings.ToLower(strings.TrimSpace(cfg.ActionMode)),
+		LocalBurstLimit:     cfg.LocalBurstLimit,
+		LocalBurstWindowSec: cfg.LocalBurstWindowSec,
+	}
+
+	switch out.RuleMode {
+	case "", "rate", "auth_fail", "404_burst", "ai_scraper":
+	default:
+		return protocol.RuleConfig{}, fmt.Errorf("invalid rule_mode %q", out.RuleMode)
+	}
+	switch out.ActionMode {
+	case "", "ban", "rate_limit", "dry_run":
+	default:
+		return protocol.RuleConfig{}, fmt.Errorf("invalid action_mode %q", out.ActionMode)
+	}
+	if out.LocalBurstLimit < 0 || out.LocalBurstLimit > 100000 {
+		return protocol.RuleConfig{}, fmt.Errorf("local_burst_limit out of range")
+	}
+	if out.LocalBurstWindowSec < 0 || out.LocalBurstWindowSec > 3600 {
+		return protocol.RuleConfig{}, fmt.Errorf("local_burst_window_sec out of range")
+	}
+
+	for _, rawHost := range cfg.Hosts {
+		h := strings.ToLower(strings.TrimSpace(rawHost))
+		if h == "" {
+			continue
+		}
+		if len(h) > 253 || strings.ContainsAny(h, " /\t\r\n?#") {
+			return protocol.RuleConfig{}, fmt.Errorf("invalid host pattern %q", rawHost)
+		}
+		if strings.Count(h, "*") > 1 || (strings.Contains(h, "*") && !strings.HasPrefix(h, "*.")) {
+			return protocol.RuleConfig{}, fmt.Errorf("wildcard only supported as '*.domain' prefix")
+		}
+		out.Hosts = append(out.Hosts, h)
+	}
+
+	for _, rawMethod := range cfg.Methods {
+		m := strings.ToUpper(strings.TrimSpace(rawMethod))
+		if m == "" {
+			continue
+		}
+		switch m {
+		case "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS":
+			out.Methods = append(out.Methods, m)
+		default:
+			return protocol.RuleConfig{}, fmt.Errorf("unsupported HTTP method %q", rawMethod)
+		}
+	}
+
+	for _, rawPath := range cfg.PathPrefixes {
+		p, err := normalizeRulePath(rawPath)
+		if err != nil {
+			return protocol.RuleConfig{}, err
+		}
+		if p != "" {
+			out.PathPrefixes = append(out.PathPrefixes, p)
+		}
+	}
+
+	for _, rawEx := range cfg.ExcludePathPrefixes {
+		p, err := normalizeRulePath(rawEx)
+		if err != nil {
+			return protocol.RuleConfig{}, err
+		}
+		if p != "" {
+			out.ExcludePathPrefixes = append(out.ExcludePathPrefixes, p)
+		}
+	}
+
+	for _, rawBot := range cfg.Bots {
+		b := strings.TrimSpace(rawBot)
+		if b == "" {
+			continue
+		}
+		if len(b) > 64 || strings.ContainsAny(b, "\r\n\t") {
+			return protocol.RuleConfig{}, fmt.Errorf("invalid bot signature %q", rawBot)
+		}
+		out.Bots = append(out.Bots, b)
+	}
+
+	return out, nil
+}
+
+func normalizeRulePath(raw string) (string, error) {
+	p := strings.TrimSpace(raw)
+	if p == "" {
+		return "", nil
+	}
+	if strings.ContainsAny(p, " \t\r\n") || len(p) > 256 {
+		return "", fmt.Errorf("invalid path prefix %q", raw)
+	}
+	if idx := strings.IndexAny(p, "?#"); idx >= 0 {
+		p = p[:idx]
+	}
+	if !strings.HasPrefix(p, "/") {
+		p = "/" + p
+	}
+	return strings.ToLower(p), nil
+}
+
+func buildCustomRuleKey(name string) (string, error) {
+	var b strings.Builder
+	for _, r := range strings.ToLower(name) {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9':
+			b.WriteRune(r)
+		case r == '-' || r == '_' || r == ' ':
+			b.WriteByte('_')
+		}
+		if b.Len() >= 32 {
+			break
+		}
+	}
+	slug := strings.Trim(b.String(), "_")
+	if slug == "" {
+		slug = "custom"
+	}
+	rnd := make([]byte, 4)
+	if _, err := rand.Read(rnd); err != nil {
+		return "", err
+	}
+	return "route:" + slug + "_" + hex.EncodeToString(rnd), nil
 }
 
 func (s *Store) ListAgents(ctx context.Context, tenantID string) ([]protocol.AgentItem, error) {

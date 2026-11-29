@@ -10,14 +10,23 @@ const (
 	burstShardCount     = 32
 )
 
-type burstShard struct {
-	mu          sync.Mutex
-	maxKeys     int
-	windowStart int64
-	counts      map[netip.Addr]int
+type burstKey struct {
+	ip      netip.Addr
+	scopeID uint32
 }
 
-// localCircuitBreaker provides sub-second in-RAM rate limiting per IP within
+type burstEntry struct {
+	count     int
+	expiresAt int64
+}
+
+type burstShard struct {
+	mu      sync.Mutex
+	maxKeys int
+	counts  map[burstKey]burstEntry
+}
+
+// localCircuitBreaker provides sub-second in-RAM rate limiting per (IP, scopeID) within
 // short fixed windows. Counters are sharded across mutexes to avoid global
 // hot-path contention in Yaegi, and each shard enforces a strict cardinality cap
 // to prevent OOM under distributed botnet floods.
@@ -57,7 +66,7 @@ func newLocalCircuitBreaker(limit int, windowSec int64, maxKeys int) *localCircu
 		}
 		shards[i] = burstShard{
 			maxKeys: shardMax,
-			counts:  make(map[netip.Addr]int, initCap),
+			counts:  make(map[burstKey]burstEntry, initCap),
 		}
 	}
 
@@ -76,7 +85,7 @@ func (cb *localCircuitBreaker) WindowSec() int64 {
 	return cb.windowSec
 }
 
-// Len returns the current number of tracked IPs across all shards.
+// Len returns the current number of tracked (IP, scope) keys across all shards.
 func (cb *localCircuitBreaker) Len() int {
 	if cb == nil {
 		return 0
@@ -91,11 +100,23 @@ func (cb *localCircuitBreaker) Len() int {
 	return total
 }
 
-// Trip records a request for ip at nowUnix and returns true if the local burst limit is exceeded.
-// If the shard's cardinality cap is reached, new untracked IPs fail-open safely without allocating.
+// Trip records a request for ip using the global default scope and limit.
 func (cb *localCircuitBreaker) Trip(ip netip.Addr, nowUnix int64) bool {
-	if cb == nil || !ip.IsValid() {
+	if cb == nil {
 		return false
+	}
+	return cb.TripScoped(ip, 0, cb.limit, cb.windowSec, nowUnix)
+}
+
+// TripScoped records a request for (ip, scopeID) with an explicit limit and windowSec.
+// If the shard's cardinality cap is reached, expired keys are reclaimed first; if still full,
+// new untracked keys fail-open safely without allocating.
+func (cb *localCircuitBreaker) TripScoped(ip netip.Addr, scopeID uint32, limit int, windowSec int64, nowUnix int64) bool {
+	if cb == nil || !ip.IsValid() || limit <= 0 {
+		return false
+	}
+	if windowSec <= 0 {
+		windowSec = cb.windowSec
 	}
 	ip = ip.Unmap()
 
@@ -103,24 +124,30 @@ func (cb *localCircuitBreaker) Trip(ip netip.Addr, nowUnix int64) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if s.windowStart == 0 || nowUnix-s.windowStart >= cb.windowSec {
-		s.windowStart = nowUnix
-		initCap := 64
-		if s.maxKeys < initCap {
-			initCap = s.maxKeys
+	k := burstKey{ip: ip, scopeID: scopeID}
+	entry, exists := s.counts[k]
+	if exists {
+		if nowUnix >= entry.expiresAt {
+			entry = burstEntry{count: 0, expiresAt: nowUnix + windowSec}
 		}
-		s.counts = make(map[netip.Addr]int, initCap)
+	} else {
+		if len(s.counts) >= s.maxKeys {
+			for ek, ev := range s.counts {
+				if nowUnix >= ev.expiresAt {
+					delete(s.counts, ek)
+				}
+			}
+			if len(s.counts) >= s.maxKeys {
+				// Fail-open under distributed botnet cardinality flood to prevent OOM.
+				return false
+			}
+		}
+		entry = burstEntry{count: 0, expiresAt: nowUnix + windowSec}
 	}
 
-	count, exists := s.counts[ip]
-	if !exists && len(s.counts) >= s.maxKeys {
-		// Fail-open under distributed botnet cardinality flood to prevent OOM.
-		return false
-	}
-
-	count++
-	s.counts[ip] = count
-	return count > cb.limit
+	entry.count++
+	s.counts[k] = entry
+	return entry.count > limit
 }
 
 func shardIndexForIP(ip netip.Addr, numShards int) int {

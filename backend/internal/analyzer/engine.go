@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -27,17 +28,18 @@ type BanEmitter interface {
 }
 
 type cachedRules struct {
-	rules     map[string]protocol.RuleItem
-	expiresAt time.Time
+	rules       map[string]protocol.RuleItem
+	customRules []protocol.RuleItem
+	expiresAt   time.Time
 }
 
 // Engine evaluates Layer-1 real-time rules against incoming aggregated batches.
 type Engine struct {
-	store      *ShardedWindowStore
-	emitter    BanEmitter
-	loadRules  RuleLoader
-	recorder   metrics.Recorder
-	logger     *slog.Logger
+	store     *ShardedWindowStore
+	emitter   BanEmitter
+	loadRules RuleLoader
+	recorder  metrics.Recorder
+	logger    *slog.Logger
 
 	mu        sync.RWMutex
 	ruleCache map[string]cachedRules
@@ -80,7 +82,8 @@ func (e *Engine) InvalidateRules(tenantID string) {
 
 // AnalyzeBatch evaluates all events in a batch against the tenant's enabled rules.
 func (e *Engine) AnalyzeBatch(ctx context.Context, tenantID string, batch protocol.EventBatch) {
-	rules := e.getRules(ctx, tenantID)
+	ruleSet := e.getRules(ctx, tenantID)
+	rules := ruleSet.rules
 	if len(rules) == 0 {
 		return
 	}
@@ -94,12 +97,13 @@ func (e *Engine) AnalyzeBatch(ctx context.Context, tenantID string, batch protoc
 		if count <= 0 {
 			count = 1
 		}
+
 		if ev.RuleHint == "bad_url_probe" {
-			if r, ok := rules["bad_url_probe"]; ok && r.Enabled {
+			if r, ok := rules["bad_url_probe"]; ok && r.Enabled && matchesRuleScope(ev, r.Config) {
 				if r.Threshold <= 1 || count >= r.Threshold {
 					e.trigger(ctx, tenantID, ev.IP, r)
 				} else {
-					snap := e.store.Record(tenantID, ev.IP, ev.Path, ev.Status, count, false, 60*time.Second, now)
+					snap := e.store.Record(scopeKey(tenantID, r.RuleKey, ev.IP), ev.Path, ev.Status, count, false, ruleWindow(r), now)
 					if snap.TotalReqs >= r.Threshold {
 						e.trigger(ctx, tenantID, ev.IP, r)
 					}
@@ -107,42 +111,112 @@ func (e *Engine) AnalyzeBatch(ctx context.Context, tenantID string, batch protoc
 			}
 			continue
 		}
+
 		if ev.RuleHint == "local_circuit_breaker" {
-			snap := e.store.Record(tenantID, ev.IP, ev.Path, ev.Status, count, false, 60*time.Second, now)
-			if r, ok := rules["high_rate_ip"]; ok && r.Enabled && snap.TotalReqs >= r.Threshold {
-				e.trigger(ctx, tenantID, ev.IP, r)
+			triggered := false
+			for _, cr := range ruleSet.customRules {
+				if !cr.Enabled || !matchesRuleScope(ev, cr.Config) {
+					continue
+				}
+				mode := cr.Config.RuleMode
+				if mode != "" && mode != "rate" {
+					continue
+				}
+				snap := e.store.Record(scopeKey(tenantID, cr.RuleKey, ev.IP), ev.Path, ev.Status, count, false, ruleWindow(cr), now)
+				if snap.TotalReqs >= cr.Threshold {
+					e.trigger(ctx, tenantID, ev.IP, cr)
+					triggered = true
+					break
+				}
+			}
+			if !triggered {
+				if r, ok := rules["high_rate_ip"]; ok && r.Enabled && matchesRuleScope(ev, r.Config) {
+					snap := e.store.Record(scopeKey(tenantID, r.RuleKey, ev.IP), ev.Path, ev.Status, count, false, ruleWindow(r), now)
+					if snap.TotalReqs >= r.Threshold {
+						e.trigger(ctx, tenantID, ev.IP, r)
+					}
+				}
 			}
 			continue
 		}
+
 		if ev.Blocked {
 			continue
 		}
 
 		// 1. Bad User-Agent signature (immediate match)
-		if r, ok := rules["bad_user_agent"]; ok && r.Enabled && matchesBadUA(ev.UA) {
+		if r, ok := rules["bad_user_agent"]; ok && r.Enabled && matchesRuleScope(ev, r.Config) && matchesBadUA(ev.UA) {
 			e.trigger(ctx, tenantID, ev.IP, r)
 			continue
 		}
 
-		isAuth := isAuthPath(ev.Path)
-		snap := e.store.Record(tenantID, ev.IP, ev.Path, ev.Status, count, isAuth, 60*time.Second, now)
-
-		// 2. Burst 404 Scanner
-		if r, ok := rules["burst_404_scanner"]; ok && r.Enabled && snap.Status404 >= r.Threshold {
-			e.trigger(ctx, tenantID, ev.IP, r)
+		// 2. Scoped custom rules (evaluated in specificity order before global fallbacks)
+		customMatched := false
+		for _, cr := range ruleSet.customRules {
+			if !cr.Enabled || !matchesRuleScope(ev, cr.Config) {
+				continue
+			}
+			switch cr.Config.RuleMode {
+			case "404_burst":
+				if ev.Status == 404 {
+					snap := e.store.Record(scopeKey(tenantID, cr.RuleKey, ev.IP), ev.Path, ev.Status, count, false, ruleWindow(cr), now)
+					if snap.Status404 >= cr.Threshold {
+						e.trigger(ctx, tenantID, ev.IP, cr)
+						customMatched = true
+					}
+				}
+			case "auth_fail":
+				isAuth := len(cr.Config.PathPrefixes) > 0 || isAuthPath(ev.Path)
+				if isAuth && (ev.Status == 401 || ev.Status == 403) {
+					snap := e.store.Record(scopeKey(tenantID, cr.RuleKey, ev.IP), ev.Path, ev.Status, count, true, ruleWindow(cr), now)
+					if snap.AuthFails >= cr.Threshold {
+						e.trigger(ctx, tenantID, ev.IP, cr)
+						customMatched = true
+					}
+				}
+			default: // "rate"
+				snap := e.store.Record(scopeKey(tenantID, cr.RuleKey, ev.IP), ev.Path, ev.Status, count, false, ruleWindow(cr), now)
+				if snap.TotalReqs >= cr.Threshold {
+					e.trigger(ctx, tenantID, ev.IP, cr)
+					customMatched = true
+				}
+			}
+			if customMatched {
+				break
+			}
+		}
+		if customMatched {
 			continue
 		}
 
-		// 3. Auth Brute-Force
-		if r, ok := rules["auth_bruteforce"]; ok && r.Enabled && snap.AuthFails >= r.Threshold {
-			e.trigger(ctx, tenantID, ev.IP, r)
-			continue
+		// 3. Burst 404 Scanner
+		if r, ok := rules["burst_404_scanner"]; ok && r.Enabled && ev.Status == 404 && matchesRuleScope(ev, r.Config) {
+			snap := e.store.Record(scopeKey(tenantID, r.RuleKey, ev.IP), ev.Path, ev.Status, count, false, ruleWindow(r), now)
+			if snap.Status404 >= r.Threshold {
+				e.trigger(ctx, tenantID, ev.IP, r)
+				continue
+			}
 		}
 
-		// 4. High Request Rate per IP
-		if r, ok := rules["high_rate_ip"]; ok && r.Enabled && snap.TotalReqs >= r.Threshold {
-			e.trigger(ctx, tenantID, ev.IP, r)
-			continue
+		// 4. Auth Brute-Force
+		if r, ok := rules["auth_bruteforce"]; ok && r.Enabled && (ev.Status == 401 || ev.Status == 403) && matchesRuleScope(ev, r.Config) {
+			isAuth := len(r.Config.PathPrefixes) > 0 || isAuthPath(ev.Path)
+			if isAuth {
+				snap := e.store.Record(scopeKey(tenantID, r.RuleKey, ev.IP), ev.Path, ev.Status, count, true, ruleWindow(r), now)
+				if snap.AuthFails >= r.Threshold {
+					e.trigger(ctx, tenantID, ev.IP, r)
+					continue
+				}
+			}
+		}
+
+		// 5. High Request Rate per IP (respects exclude_path_prefixes like /assets/)
+		if r, ok := rules["high_rate_ip"]; ok && r.Enabled && matchesRuleScope(ev, r.Config) {
+			snap := e.store.Record(scopeKey(tenantID, r.RuleKey, ev.IP), ev.Path, ev.Status, count, false, ruleWindow(r), now)
+			if snap.TotalReqs >= r.Threshold {
+				e.trigger(ctx, tenantID, ev.IP, r)
+				continue
+			}
 		}
 	}
 }
@@ -161,32 +235,139 @@ func (e *Engine) trigger(ctx context.Context, tenantID, ip string, rule protocol
 	e.logger.Info("decision emitted", "rule", rule.RuleKey, "ip", ip, "dry_run", rule.DryRun, "status_code", rule.StatusCode)
 }
 
-func (e *Engine) getRules(ctx context.Context, tenantID string) map[string]protocol.RuleItem {
+func (e *Engine) getRules(ctx context.Context, tenantID string) cachedRules {
 	now := time.Now()
 	e.mu.RLock()
 	cached, ok := e.ruleCache[tenantID]
 	e.mu.RUnlock()
 	if ok && now.Before(cached.expiresAt) {
-		return cached.rules
+		return cached
 	}
 
 	if e.loadRules == nil {
-		return nil
+		return cachedRules{}
 	}
 	list, err := e.loadRules(ctx, tenantID)
 	if err != nil {
 		e.logger.Warn("failed to load rules", "tenant_id", tenantID, "err", err)
-		return cached.rules
+		return cached
 	}
 
 	m := make(map[string]protocol.RuleItem, len(list))
+	var custom []protocol.RuleItem
 	for _, r := range list {
 		m[r.RuleKey] = r
+		if r.IsCustom {
+			custom = append(custom, r)
+		}
+	}
+	sort.Slice(custom, func(i, j int) bool {
+		si, sj := ruleSpecificity(custom[i].Config), ruleSpecificity(custom[j].Config)
+		if si != sj {
+			return si > sj
+		}
+		return custom[i].RuleKey < custom[j].RuleKey
+	})
+
+	next := cachedRules{
+		rules:       m,
+		customRules: custom,
+		expiresAt:   now.Add(15 * time.Second),
 	}
 	e.mu.Lock()
-	e.ruleCache[tenantID] = cachedRules{rules: m, expiresAt: now.Add(15 * time.Second)}
+	e.ruleCache[tenantID] = next
 	e.mu.Unlock()
-	return m
+	return next
+}
+
+func scopeKey(tenantID, ruleKey, ip string) string {
+	return tenantID + "|" + ruleKey + "|" + ip
+}
+
+func ruleWindow(r protocol.RuleItem) time.Duration {
+	if r.WindowSec <= 0 {
+		return 60 * time.Second
+	}
+	return time.Duration(r.WindowSec) * time.Second
+}
+
+func ruleSpecificity(cfg protocol.RuleConfig) int {
+	spec := 0
+	if len(cfg.Hosts) > 0 {
+		spec += 4000
+	}
+	if len(cfg.Methods) > 0 {
+		spec += 2000
+	}
+	if len(cfg.PathPrefixes) > 0 {
+		spec += 1000
+		maxLen := 0
+		for _, p := range cfg.PathPrefixes {
+			if len(p) > maxLen {
+				maxLen = len(p)
+			}
+		}
+		spec += maxLen
+	}
+	return spec
+}
+
+func matchesRuleScope(ev protocol.AggregatedEvent, cfg protocol.RuleConfig) bool {
+	if len(cfg.ExcludePathPrefixes) > 0 && matchesPathPrefix(ev.Path, cfg.ExcludePathPrefixes) {
+		return false
+	}
+	if len(cfg.Hosts) > 0 && !matchesHostPattern(ev.Host, cfg.Hosts) {
+		return false
+	}
+	if len(cfg.Methods) > 0 && !matchesMethod(ev.Method, cfg.Methods) {
+		return false
+	}
+	if len(cfg.PathPrefixes) > 0 && !matchesPathPrefix(ev.Path, cfg.PathPrefixes) {
+		return false
+	}
+	return true
+}
+
+func matchesHostPattern(host string, patterns []string) bool {
+	h := strings.ToLower(strings.TrimSpace(host))
+	if idx := strings.IndexByte(h, ':'); idx > 0 {
+		h = h[:idx]
+	}
+	if h == "" {
+		return false
+	}
+	for _, pat := range patterns {
+		p := strings.ToLower(strings.TrimSpace(pat))
+		if p == h {
+			return true
+		}
+		if strings.HasPrefix(p, "*.") {
+			suffix := p[1:] // ".example.com"
+			if len(h) > len(suffix) && strings.HasSuffix(h, suffix) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func matchesMethod(method string, allowed []string) bool {
+	for _, m := range allowed {
+		if strings.EqualFold(method, m) {
+			return true
+		}
+	}
+	return false
+}
+
+func matchesPathPrefix(path string, prefixes []string) bool {
+	low := strings.ToLower(path)
+	for _, p := range prefixes {
+		if strings.HasPrefix(low, strings.ToLower(p)) {
+			return true
+		}
+	}
+	return false
 }
 
 func matchesBadUA(ua string) bool {

@@ -48,9 +48,13 @@ func (stubStore) DeleteAllowlist(context.Context, string, int64) error { return 
 func (stubStore) ListRules(context.Context, string) ([]protocol.RuleItem, error) {
 	return nil, nil
 }
+func (stubStore) CreateRule(context.Context, string, protocol.CreateRuleRequest) (*protocol.RuleItem, error) {
+	return &protocol.RuleItem{}, nil
+}
 func (stubStore) UpdateRule(context.Context, string, string, protocol.UpdateRuleRequest) (*protocol.RuleItem, error) {
 	return &protocol.RuleItem{}, nil
 }
+func (stubStore) DeleteRule(context.Context, string, string) error { return nil }
 func (stubStore) ListAgents(context.Context, string) ([]protocol.AgentItem, error) { return nil, nil }
 func (stubStore) CreateAgent(context.Context, string, string, string) (*protocol.CreateAgentResponse, error) {
 	return &protocol.CreateAgentResponse{}, nil
@@ -163,4 +167,72 @@ func TestAPIAuthGzipBombAndAdmin(t *testing.T) {
 	if syncResp2.AllowlistHash != syncResp.AllowlistHash {
 		t.Fatalf("expected matching allowlist_hash %q, got %q", syncResp.AllowlistHash, syncResp2.AllowlistHash)
 	}
+}
+
+func TestSyncPoliciesHashAndAdminRulesCRUD(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	agentKey := "tg_live_unit_test_agent_key"
+	adminKey := "unit_test_admin_key"
+
+	authenticator := auth.NewAuthenticator(adminKey, func(_ context.Context, keyHash string) (*auth.AgentIdentity, error) {
+		if keyHash == auth.HashKey(agentKey) {
+			return &auth.AgentIdentity{AgentID: "a1", TenantID: "t1", Name: "test", MaxEventsPerMin: 6000}, nil
+		}
+		return nil, http.ErrNoCookie
+	})
+
+	store := policyStubStore{}
+	decSvc := decisions.NewService(store, logger)
+	srv := NewServer(store, authenticator, nil, decSvc, nil, metrics.NoopRecorder{}, logger, "t1", 1024)
+	handler := srv.Handler()
+
+	// Initial sync returns policies and policies_hash
+	req1 := httptest.NewRequest(http.MethodGet, "/v1/decisions?since=0&limit=100", nil)
+	req1.Header.Set("Authorization", "Bearer "+agentKey)
+	rec1 := httptest.NewRecorder()
+	handler.ServeHTTP(rec1, req1)
+	if rec1.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", rec1.Code)
+	}
+	var resp1 protocol.DecisionsResponse
+	if err := json.NewDecoder(rec1.Body).Decode(&resp1); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if len(resp1.Policies) != 1 || resp1.PoliciesHash == "" {
+		t.Fatalf("expected 1 policy and policies_hash, got len=%d hash=%q", len(resp1.Policies), resp1.PoliciesHash)
+	}
+
+	// Second sync with matching policies_hash omits policies slice
+	req2 := httptest.NewRequest(http.MethodGet, "/v1/decisions?since=1&limit=100&policies_hash="+resp1.PoliciesHash, nil)
+	req2.Header.Set("Authorization", "Bearer "+agentKey)
+	rec2 := httptest.NewRecorder()
+	handler.ServeHTTP(rec2, req2)
+	var resp2 protocol.DecisionsResponse
+	_ = json.NewDecoder(rec2.Body).Decode(&resp2)
+	if resp2.Policies != nil {
+		t.Fatalf("expected nil policies when policies_hash matches, got %+v", resp2.Policies)
+	}
+}
+
+type policyStubStore struct {
+	stubStore
+}
+
+func (policyStubStore) ListRules(context.Context, string) ([]protocol.RuleItem, error) {
+	return []protocol.RuleItem{
+		{
+			ID:        "r1",
+			RuleKey:   "route:login",
+			IsCustom:  true,
+			Enabled:   true,
+			Threshold: 10,
+			WindowSec: 60,
+			Config: protocol.RuleConfig{
+				Hosts:           []string{"api.example.com"},
+				Methods:         []string{"POST"},
+				PathPrefixes:    []string{"/api/login"},
+				LocalBurstLimit: 5,
+			},
+		},
+	}, nil
 }

@@ -54,15 +54,17 @@ type WindowSnapshot struct {
 	AuthFails     int
 }
 
-// Record updates the sliding window for (tenantID, ip) and returns the updated snapshot.
-func (s *ShardedWindowStore) Record(tenantID, ip, path string, status, count int, isAuthPath bool, windowDur time.Duration, now time.Time) WindowSnapshot {
-	key := tenantID + "|" + ip
-	sh := s.shardFor(key)
+// Record updates the sliding window for scopeKey (e.g. tenant|rule|ip) and returns the updated snapshot.
+func (s *ShardedWindowStore) Record(scopeKey, path string, status, count int, isAuthPath bool, windowDur time.Duration, now time.Time) WindowSnapshot {
+	if windowDur <= 0 {
+		windowDur = 60 * time.Second
+	}
+	sh := s.shardFor(scopeKey)
 
 	sh.mu.Lock()
 	defer sh.mu.Unlock()
 
-	w, ok := sh.entries[key]
+	w, ok := sh.entries[scopeKey]
 	if !ok || now.Sub(w.windowStart) >= windowDur {
 		if !ok && len(sh.entries) >= maxEntriesPerShard {
 			evictOldest(sh, now, windowDur)
@@ -71,7 +73,7 @@ func (s *ShardedWindowStore) Record(tenantID, ip, path string, status, count int
 			windowStart: now,
 			paths404:    make(map[string]struct{}, 8),
 		}
-		sh.entries[key] = w
+		sh.entries[scopeKey] = w
 	}
 
 	w.lastSeen = now

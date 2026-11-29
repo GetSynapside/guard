@@ -34,6 +34,19 @@ type DecisionsResponse struct {
 	Changes       []DecisionChange `json:"changes"`
 	AllowlistHash string           `json:"allowlist_hash,omitempty"`
 	Allowlist     []AllowlistEntry `json:"allowlist"`
+	PoliciesHash  string           `json:"policies_hash,omitempty"`
+	Policies      []RoutePolicy    `json:"policies"`
+}
+
+// RoutePolicy matches plugin/protocol.go for syncing scoped burst/exclusion policies.
+type RoutePolicy struct {
+	ID                  string   `json:"id"`
+	Hosts               []string `json:"hosts,omitempty"`
+	Methods             []string `json:"methods,omitempty"`
+	PathPrefixes        []string `json:"path_prefixes,omitempty"`
+	ExcludePathPrefixes []string `json:"exclude_path_prefixes,omitempty"`
+	BurstLimit          int      `json:"burst_limit,omitempty"`
+	BurstWindowSec      int      `json:"burst_window_sec,omitempty"`
 }
 
 // AllowlistEntry matches plugin/protocol.go for syncing system and tenant allowlist targets.
@@ -107,25 +120,55 @@ type CreateDecisionRequest struct {
 	DurationSec int    `json:"duration_sec"` // 0 = permanent
 }
 
+// RuleConfig defines optional route/host/method filters and rule-specific behavior stored in rules.config_json.
+type RuleConfig struct {
+	Hosts               []string `json:"hosts,omitempty"`
+	Methods             []string `json:"methods,omitempty"`
+	PathPrefixes        []string `json:"path_prefixes,omitempty"`
+	ExcludePathPrefixes []string `json:"exclude_path_prefixes,omitempty"`
+	RuleMode            string   `json:"rule_mode,omitempty"` // "rate", "auth_fail", "404_burst", "ai_scraper"
+	LocalBurstLimit     int      `json:"local_burst_limit,omitempty"`
+	LocalBurstWindowSec int      `json:"local_burst_window_sec,omitempty"`
+	ActionMode          string   `json:"action_mode,omitempty"` // "ban", "rate_limit", "dry_run"
+	Bots                []string `json:"bots,omitempty"`
+}
+
 type RuleItem struct {
-	ID             string    `json:"id"`
-	RuleKey        string    `json:"rule_key"`
-	Enabled        bool      `json:"enabled"`
-	DryRun         bool      `json:"dry_run"`
-	Threshold      int       `json:"threshold"`
-	WindowSec      int       `json:"window_sec"`
-	BanDurationSec int       `json:"ban_duration_sec"`
-	StatusCode     int       `json:"status_code"`
-	UpdatedAt      time.Time `json:"updated_at"`
+	ID             string     `json:"id"`
+	RuleKey        string     `json:"rule_key"`
+	IsCustom       bool       `json:"is_custom"`
+	Description    string     `json:"description"`
+	Enabled        bool       `json:"enabled"`
+	DryRun         bool       `json:"dry_run"`
+	Threshold      int        `json:"threshold"`
+	WindowSec      int        `json:"window_sec"`
+	BanDurationSec int        `json:"ban_duration_sec"`
+	StatusCode     int        `json:"status_code"`
+	Config         RuleConfig `json:"config"`
+	UpdatedAt      time.Time  `json:"updated_at"`
 }
 
 type UpdateRuleRequest struct {
-	Enabled        *bool `json:"enabled,omitempty"`
-	DryRun         *bool `json:"dry_run,omitempty"`
-	Threshold      *int  `json:"threshold,omitempty"`
-	WindowSec      *int  `json:"window_sec,omitempty"`
-	BanDurationSec *int  `json:"ban_duration_sec,omitempty"`
-	StatusCode     *int  `json:"status_code,omitempty"`
+	Description    *string     `json:"description,omitempty"`
+	Enabled        *bool       `json:"enabled,omitempty"`
+	DryRun         *bool       `json:"dry_run,omitempty"`
+	Threshold      *int        `json:"threshold,omitempty"`
+	WindowSec      *int        `json:"window_sec,omitempty"`
+	BanDurationSec *int        `json:"ban_duration_sec,omitempty"`
+	StatusCode     *int        `json:"status_code,omitempty"`
+	Config         *RuleConfig `json:"config,omitempty"`
+}
+
+type CreateRuleRequest struct {
+	Name           string     `json:"name"`
+	Description    string     `json:"description,omitempty"`
+	Enabled        bool       `json:"enabled"`
+	DryRun         bool       `json:"dry_run"`
+	Threshold      int        `json:"threshold"`
+	WindowSec      int        `json:"window_sec"`
+	BanDurationSec int        `json:"ban_duration_sec"`
+	StatusCode     int        `json:"status_code"`
+	Config         RuleConfig `json:"config"`
 }
 
 type AllowlistItem struct {
