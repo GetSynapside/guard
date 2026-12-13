@@ -1,0 +1,62 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  plugin-test:
+    name: Plugin (Go stdlib + Yaegi check)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: plugin
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+          cache-dependency-path: plugin/go.mod
+      - name: Verify zero external dependencies in plugin/go.mod
+        run: |
+          if grep -q '^require ' go.mod; then
+            echo "ERROR: plugin/go.mod must have zero external dependencies for Yaegi compatibility."
+            exit 1
+          fi
+      - name: Run plugin tests with race detector
+        run: go test -v -race ./...
+
+  backend-test:
+    name: Backend (Go)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+          cache-dependency-path: backend/go.sum
+      - name: Run backend unit tests with race detector
+        run: go test -v -race ./...
+
+  dashboard-test:
+    name: Dashboard (Rails 8)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: dashboard
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.4"
+          bundler-cache: true
+          working-directory: dashboard
+      - name: Run Rails tests
+        env:
+          RAILS_ENV: test
+        run: bin/rails test

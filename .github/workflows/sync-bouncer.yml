@@ -1,0 +1,61 @@
+name: Sync guard-bouncer
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "plugin/**"
+      - ".github/workflows/sync-bouncer.yml"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag opcional para criar no guard-bouncer (ex: v0.1.1)"
+        required: false
+        type: string
+
+jobs:
+  sync:
+    name: Test & Sync plugin/ to GetSynapside/guard-bouncer
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository (full history for subtree)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+          cache-dependency-path: plugin/go.mod
+
+      - name: Verify zero external dependencies in plugin/go.mod
+        working-directory: plugin
+        run: |
+          if grep -q '^require ' go.mod; then
+            echo "ERROR: plugin/go.mod must have zero external dependencies for Yaegi compatibility."
+            exit 1
+          fi
+
+      - name: Run plugin tests before syncing
+        working-directory: plugin
+        run: go test -v -race ./...
+
+      - name: Split plugin/ and push to guard-bouncer
+        env:
+          BOUNCER_SYNC_TOKEN: ${{ secrets.BOUNCER_SYNC_TOKEN }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          if [ -z "$BOUNCER_SYNC_TOKEN" ]; then
+            echo "ERROR: Secret BOUNCER_SYNC_TOKEN is not configured."
+            exit 1
+          fi
+
+          SPLIT_SHA=$(git subtree split --prefix=plugin HEAD)
+          TARGET_REPO="https://x-access-token:${BOUNCER_SYNC_TOKEN}@github.com/GetSynapside/guard-bouncer.git"
+
+          git push "$TARGET_REPO" "${SPLIT_SHA}:refs/heads/main" --force
+
+          if [ -n "$RELEASE_TAG" ]; then
+            git push "$TARGET_REPO" "${SPLIT_SHA}:refs/tags/${RELEASE_TAG}"
+          fi
