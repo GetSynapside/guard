@@ -1,0 +1,67 @@
+<% content_for :title, "Sign In — Synapside Guard" %>
+
+<div class="w-full max-w-md space-y-6">
+  <!-- Neon Reticle Emblem & Title -->
+  <div class="text-center space-y-3">
+    <div class="inline-flex items-center justify-center w-12 h-12 rounded-2xl bg-primary text-primary-content neon-glow-lg">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" class="w-6 h-6" aria-hidden="true">
+        <path stroke-linecap="round" stroke-linejoin="round" d="M8 4H5a1 1 0 00-1 1v3m12-4h3a1 1 0 011 1v3M4 16v3a1 1 0 001 1h3m12-4v3a1 1 0 01-1 1h-3" />
+        <circle cx="12" cy="12" r="2.5" fill="currentColor" />
+      </svg>
+    </div>
+    <div>
+      <div class="font-mono text-sm uppercase tracking-wider text-primary font-semibold">// AUTHENTICATION_GATEWAY</div>
+      <h1 class="text-2xl font-bold tracking-tight mt-0.5">Synapside Guard</h1>
+      <p class="text-sm font-mono text-base-content/75 mt-1">Sign in to L7 Edge Control Plane</p>
+    </div>
+  </div>
+
+  <!-- Futuristic Terminal Login Card -->
+  <div class="cyber-card p-6 sm:p-7 space-y-5 shadow-xl">
+    <% if notice.present? %>
+      <div role="alert" class="alert alert-success alert-soft text-sm font-mono">
+        <span><%= notice %></span>
+      </div>
+    <% end %>
+
+    <% if alert.present? %>
+      <div role="alert" class="alert alert-error alert-soft text-sm font-mono">
+        <span><%= alert %></span>
+      </div>
+    <% end %>
+
+    <%= form_with url: session_path, class: "space-y-4" do |form| %>
+      <fieldset class="fieldset">
+        <legend class="fieldset-legend text-sm font-mono uppercase tracking-wider text-base-content/75">Operator Handle (Email)</legend>
+        <%= form.email_field :email_address,
+            required: true,
+            autofocus: true,
+            autocomplete: "username",
+            placeholder: "admin@synapside.local",
+            value: params[:email_address],
+            class: "input w-full font-mono text-base bg-base-200/70" %>
+      </fieldset>
+
+      <fieldset class="fieldset">
+        <legend class="fieldset-legend text-sm font-mono uppercase tracking-wider text-base-content/75">Access Key (Password)</legend>
+        <%= form.password_field :password,
+            required: true,
+            autocomplete: "current-password",
+            placeholder: "••••••••••••",
+            maxlength: 128,
+            class: "input w-full font-mono text-base bg-base-200/70" %>
+      </fieldset>
+
+      <div class="pt-2">
+        <%= form.submit "Initialize Session →", class: "btn btn-primary w-full neon-glow font-mono text-sm tracking-wider uppercase" %>
+      </div>
+    <% end %>
+  </div>
+
+  <!-- Tactical Security Invariants Strip -->
+  <div class="flex flex-wrap items-center justify-center gap-2 font-mono text-sm text-base-content/75">
+    <span class="px-2 py-0.5 rounded bg-base-100 border border-base-300">[BFF_ISOLATED]</span>
+    <span class="px-2 py-0.5 rounded bg-base-100 border border-base-300">[HTTPONLY_SESSION]</span>
+    <span class="px-2 py-0.5 rounded bg-base-100 border border-base-300">[STRICT_CSP]</span>
+  </div>
+</div>

@@ -1,0 +1,298 @@
+@import "tailwindcss";
+@plugin "daisyui" {
+  themes: dark --default, light;
+}
+
+@plugin "daisyui/theme" {
+  name: "dark";
+  default: true;
+  prefersdark: true;
+  color-scheme: dark;
+  --color-base-100: oklch(16.5% 0.012 155);
+  --color-base-200: oklch(12.5% 0.010 155);
+  --color-base-300: oklch(27.5% 0.020 155);
+  --color-base-content: oklch(96% 0.008 155);
+  --color-primary: oklch(80% 0.21 148);
+  --color-primary-content: oklch(14% 0.03 148);
+  --color-secondary: oklch(78% 0.17 175);
+  --color-secondary-content: oklch(14% 0.03 175);
+  --color-accent: oklch(82% 0.19 130);
+  --color-accent-content: oklch(14% 0.03 130);
+  --color-neutral: oklch(24% 0.020 155);
+  --color-neutral-content: oklch(96% 0.008 155);
+  --color-info: oklch(76% 0.16 260);
+  --color-info-content: oklch(14% 0.02 260);
+  --color-success: oklch(77% 0.18 156);
+  --color-success-content: oklch(14% 0.03 156);
+  --color-warning: oklch(82% 0.17 78);
+  --color-warning-content: oklch(16% 0.04 78);
+  --color-error: oklch(74% 0.19 20);
+  --color-error-content: oklch(15% 0.03 20);
+  --radius-selector: 0.75rem;
+  --radius-field: 0.625rem;
+  --radius-box: 0.875rem;
+  --border: 1px;
+  --depth: 0;
+  --noise: 0;
+}
+
+@plugin "daisyui/theme" {
+  name: "light";
+  default: false;
+  prefersdark: false;
+  color-scheme: light;
+  --color-base-100: oklch(100% 0 0);
+  --color-base-200: oklch(98.25% 0.004 155);
+  --color-base-300: oklch(88% 0.018 155);
+  --color-base-content: oklch(18% 0.022 155);
+  --color-primary: oklch(48% 0.19 148);
+  --color-primary-content: oklch(99% 0.01 148);
+  --color-secondary: oklch(48% 0.16 175);
+  --color-secondary-content: oklch(99% 0.01 175);
+  --color-accent: oklch(49% 0.18 135);
+  --color-accent-content: oklch(99% 0.01 135);
+  --color-neutral: oklch(24% 0.022 155);
+  --color-neutral-content: oklch(98% 0.01 155);
+  --color-info: oklch(50% 0.18 260);
+  --color-info-content: oklch(99% 0.01 260);
+  --color-success: oklch(47% 0.17 156);
+  --color-success-content: oklch(99% 0.01 156);
+  --color-warning: oklch(52% 0.16 70);
+  --color-warning-content: oklch(99% 0.01 70);
+  --color-error: oklch(52% 0.22 20);
+  --color-error-content: oklch(99% 0.01 20);
+  --radius-selector: 0.75rem;
+  --radius-field: 0.625rem;
+  --radius-box: 0.875rem;
+  --border: 1px;
+  --depth: 0;
+  --noise: 0;
+}
+
+/* Selectable Neon Accent Variants (purple, blue; green is default above) */
+[data-theme="dark"][data-accent="purple"] {
+  --color-base-100: oklch(16.5% 0.014 295);
+  --color-base-200: oklch(12.5% 0.012 295);
+  --color-base-300: oklch(27.5% 0.024 295);
+  --color-base-content: oklch(96% 0.008 295);
+  --color-primary: oklch(75% 0.19 296);
+  --color-primary-content: oklch(14% 0.03 296);
+  --color-secondary: oklch(76% 0.19 326);
+  --color-secondary-content: oklch(14% 0.03 326);
+  --color-accent: oklch(76% 0.17 274);
+  --color-accent-content: oklch(14% 0.03 274);
+  --color-neutral: oklch(24% 0.024 295);
+  --color-neutral-content: oklch(96% 0.008 295);
+}
+
+[data-theme="light"][data-accent="purple"] {
+  --color-base-100: oklch(100% 0 0);
+  --color-base-200: oklch(98.25% 0.0045 295);
+  --color-base-300: oklch(88% 0.020 295);
+  --color-base-content: oklch(18% 0.025 295);
+  --color-primary: oklch(51% 0.25 297);
+  --color-primary-content: oklch(99% 0.01 297);
+  --color-secondary: oklch(52% 0.23 324);
+  --color-secondary-content: oklch(99% 0.01 324);
+  --color-accent: oklch(51% 0.22 276);
+  --color-accent-content: oklch(99% 0.01 276);
+  --color-neutral: oklch(24% 0.025 295);
+  --color-neutral-content: oklch(98% 0.01 295);
+}
+
+[data-theme="dark"][data-accent="blue"] {
+  --color-base-100: oklch(16.5% 0.014 245);
+  --color-base-200: oklch(12.5% 0.012 245);
+  --color-base-300: oklch(27.5% 0.024 245);
+  --color-base-content: oklch(96% 0.008 245);
+  --color-primary: oklch(74% 0.18 240);
+  --color-primary-content: oklch(14% 0.03 240);
+  --color-secondary: oklch(78% 0.15 205);
+  --color-secondary-content: oklch(14% 0.03 205);
+  --color-accent: oklch(75% 0.18 262);
+  --color-accent-content: oklch(14% 0.03 262);
+  --color-neutral: oklch(24% 0.024 245);
+  --color-neutral-content: oklch(96% 0.008 245);
+}
+
+[data-theme="light"][data-accent="blue"] {
+  --color-base-100: oklch(100% 0 0);
+  --color-base-200: oklch(98.25% 0.0045 245);
+  --color-base-300: oklch(88% 0.020 245);
+  --color-base-content: oklch(18% 0.025 245);
+  --color-primary: oklch(49% 0.21 245);
+  --color-primary-content: oklch(99% 0.01 245);
+  --color-secondary: oklch(50% 0.16 205);
+  --color-secondary-content: oklch(99% 0.01 205);
+  --color-accent: oklch(50% 0.21 262);
+  --color-accent-content: oklch(99% 0.01 262);
+  --color-neutral: oklch(24% 0.025 245);
+  --color-neutral-content: oklch(98% 0.01 245);
+}
+
+.accent-swatch-green {
+  background-color: oklch(76% 0.21 148);
+}
+
+.accent-swatch-purple {
+  background-color: oklch(72% 0.21 296);
+}
+
+.accent-swatch-blue {
+  background-color: oklch(72% 0.19 240);
+}
+
+:root,
+[data-theme="dark"] {
+  --neon-glow-sm: 0 0 12px color-mix(in oklab, var(--color-primary) 45%, transparent);
+  --neon-glow-md: 0 0 24px color-mix(in oklab, var(--color-primary) 35%, transparent);
+  --cyber-grid-line: color-mix(in oklab, var(--color-primary) 11%, transparent);
+  --cyber-surface-tint: radial-gradient(
+    120% 90% at 50% 0%,
+    color-mix(in oklab, var(--color-primary) 12%, transparent) 0%,
+    transparent 70%
+  );
+}
+
+[data-theme="light"] {
+  --neon-glow-sm: 0 2px 12px color-mix(in oklab, var(--color-primary) 26%, transparent);
+  --neon-glow-md: 0 6px 24px color-mix(in oklab, var(--color-primary) 20%, transparent);
+  --cyber-grid-line: color-mix(in oklab, var(--color-primary) 9%, transparent);
+  --cyber-surface-tint: radial-gradient(
+    120% 90% at 50% 0%,
+    color-mix(in oklab, var(--color-primary) 8%, transparent) 0%,
+    transparent 70%
+  );
+}
+
+/* Futuristic Cyber-HUD Surfaces & Neon Accents */
+.neon-glow {
+  box-shadow: var(--neon-glow-sm);
+}
+
+.neon-glow-lg {
+  box-shadow: var(--neon-glow-md);
+}
+
+.cyber-stage {
+  background-color: var(--color-base-100);
+  background-image:
+    var(--cyber-surface-tint),
+    linear-gradient(to right, var(--cyber-grid-line) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--cyber-grid-line) 1px, transparent 1px);
+  background-size: 100% 100%, 28px 28px, 28px 28px;
+  background-position: center top;
+}
+
+.cyber-card {
+  background-color: var(--color-base-100);
+  border: 1px solid var(--color-base-300);
+  border-radius: var(--radius-box);
+  transition: border-color 160ms ease, box-shadow 160ms ease;
+}
+
+.cyber-card:hover {
+  border-color: color-mix(in oklab, var(--color-primary) 38%, var(--color-base-300));
+}
+
+.nav-pill-active {
+  background-color: color-mix(in oklab, var(--color-primary) 15%, var(--color-base-100));
+  color: var(--color-base-content);
+  border: 1px solid color-mix(in oklab, var(--color-primary) 35%, var(--color-base-300));
+}
+
+@keyframes pulse-neon {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.92);
+  }
+}
+
+.live-dot {
+  animation: pulse-neon 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .live-dot {
+    animation: none;
+  }
+}
+
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background-color: rgb(5 5 10 / 0.72);
+  backdrop-filter: blur(4px);
+}
+
+/* Accessible placeholder & label contrast across dark and light modes */
+::placeholder {
+  color: color-mix(in oklab, var(--color-base-content) 65%, transparent);
+  opacity: 1;
+}
+
+.label {
+  color: color-mix(in oklab, var(--color-base-content) 82%, transparent);
+}
+
+/* Keep select dropdown pickers opaque and legible regardless of trigger bg opacity */
+@supports (appearance: base-select) {
+  .select::picker(select),
+  .select select::picker(select) {
+    background-color: var(--color-base-100);
+    color: var(--color-base-content);
+    border-color: var(--color-base-300);
+    box-shadow: 0 10px 25px -5px rgb(0 0 0 / 0.18), 0 4px 10px -4px rgb(0 0 0 / 0.12);
+  }
+}
+
+.btn {
+  font-size: 0.875rem;
+}
+
+/* Accessible selected tab indicator (works in standard and forced-colors modes) */
+[role="tab"] {
+  position: relative;
+}
+
+[role="tab"][aria-selected="true"] {
+  color: var(--color-primary);
+  background-color: color-mix(in oklab, var(--color-primary) 14%, var(--color-base-100));
+}
+
+[role="tab"][aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0.5rem;
+  inset-block-end: 0;
+  border-block-end: 2px solid var(--color-primary);
+}
+
+[role="tablist"][aria-orientation="vertical"] [role="tab"][aria-selected="true"] {
+  color: var(--color-base-content);
+  border-color: color-mix(in oklab, var(--color-primary) 35%, var(--color-base-300));
+  background-color: color-mix(in oklab, var(--color-primary) 15%, var(--color-base-100));
+}
+
+[role="tablist"][aria-orientation="vertical"] [role="tab"][aria-selected="true"]::after {
+  content: none;
+}
+
+@media (forced-colors: active) {
+  .cyber-card,
+  .nav-pill-active {
+    border-color: CanvasText;
+  }
+
+  [role="tab"][aria-selected="true"] {
+    outline: 2px solid Highlight;
+  }
+}

@@ -1,0 +1,208 @@
+<% content_for :title, "Allowlist Barrier — Synapside Guard" %>
+
+<%
+  all_entries = Array(@entries)
+  tenant_entries = all_entries.select { |e| e["scope"] == "tenant" }
+  system_entries = all_entries.select { |e| e["scope"] == "system" }
+
+  active_scope = params[:scope].to_s
+  visible_entries = case active_scope
+  when "tenant" then tenant_entries
+  when "system" then system_entries
+  else all_entries
+  end
+%>
+
+<div class="space-y-5" data-controller="table-filter">
+  <!-- Header & Neon CTA -->
+  <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+    <div>
+      <div class="flex flex-wrap items-center gap-2.5">
+        <h1 class="text-2xl font-bold tracking-tight">Allowlist</h1>
+        <span class="px-2.5 py-0.5 rounded bg-primary/15 border border-primary/30 text-primary font-mono text-sm font-semibold">INVARIANT::05</span>
+      </div>
+      <p class="text-sm font-mono text-base-content/75 mt-1">// Pre-ban safety barrier — listed CIDRs/IPs bypass all automated &amp; manual blocks</p>
+    </div>
+
+    <div>
+      <button type="button"
+              class="btn btn-primary neon-glow gap-1.5 font-mono text-sm"
+              data-action="click->modal#open"
+              data-modal-target="create-allowlist-modal">
+        <span>+ Add Allowlist Entry</span>
+      </button>
+    </div>
+  </div>
+
+  <!-- Stackwise Bar-Sparkline KPIs -->
+  <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+    <div class="cyber-card p-4 flex flex-col justify-between gap-3">
+      <div>
+        <div class="text-sm text-base-content/75">Total exemptions</div>
+        <div class="text-3xl font-bold tabular-nums mt-0.5"><%= all_entries.size %></div>
+      </div>
+      <div class="grid grid-cols-12 items-end gap-1 h-4" aria-hidden="true">
+        <% sparkline_bar_classes(all_entries.size, seed: 2).each_with_index do |h_cls, idx| %>
+          <span class="w-full rounded-[2px] <%= h_cls %> <%= idx == 11 ? 'bg-primary neon-glow' : 'bg-base-300' %>"></span>
+        <% end %>
+      </div>
+    </div>
+
+    <div class="cyber-card p-4 flex flex-col justify-between gap-3">
+      <div>
+        <div class="text-sm text-base-content/75">Tenant entries</div>
+        <div class="text-3xl font-bold text-primary tabular-nums mt-0.5"><%= tenant_entries.size %></div>
+      </div>
+      <div class="grid grid-cols-12 items-end gap-1 h-4" aria-hidden="true">
+        <% sparkline_bar_classes(tenant_entries.size, seed: 4).each_with_index do |h_cls, idx| %>
+          <span class="w-full rounded-[2px] <%= h_cls %> <%= idx == 11 ? 'bg-secondary neon-glow' : 'bg-base-300' %>"></span>
+        <% end %>
+      </div>
+    </div>
+
+    <div class="cyber-card p-4 flex flex-col justify-between gap-3">
+      <div>
+        <div class="text-sm text-base-content/75">System RFC1918 / Loopback</div>
+        <div class="text-3xl font-bold text-accent tabular-nums mt-0.5"><%= system_entries.size %></div>
+      </div>
+      <div class="grid grid-cols-12 items-end gap-1 h-4" aria-hidden="true">
+        <% sparkline_bar_classes(system_entries.size, seed: 6).each_with_index do |h_cls, idx| %>
+          <span class="w-full rounded-[2px] <%= h_cls %> <%= idx == 11 ? 'bg-accent neon-glow' : 'bg-base-300' %>"></span>
+        <% end %>
+      </div>
+    </div>
+  </div>
+
+  <!-- Scope Tabs & Search -->
+  <div class="flex flex-col md:flex-row md:items-center justify-between gap-3">
+    <nav aria-label="Allowlist scope filter" class="tabs tabs-box bg-base-100 border border-base-300 p-1">
+      <%= link_to "All (#{all_entries.size})", allowlist_index_path, class: "tab font-mono text-sm font-medium #{active_scope.blank? ? 'tab-active text-primary' : ''}" %>
+      <%= link_to "Tenant (#{tenant_entries.size})", allowlist_index_path(scope: "tenant"), class: "tab font-mono text-sm font-medium #{active_scope == 'tenant' ? 'tab-active text-primary' : ''}" %>
+      <%= link_to "System (#{system_entries.size})", allowlist_index_path(scope: "system"), class: "tab font-mono text-sm font-medium #{active_scope == 'system' ? 'tab-active text-primary' : ''}" %>
+    </nav>
+
+    <div class="w-full md:w-80">
+      <label class="input w-full bg-base-100 border-base-300 flex items-center gap-2 font-mono text-sm">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" class="w-4 h-4 text-primary shrink-0" aria-hidden="true">
+          <circle cx="11" cy="11" r="7" />
+          <path stroke-linecap="round" d="M20 20l-3.5-3.5" />
+        </svg>
+        <input type="search"
+               placeholder="grep cidr, ip, note..."
+               aria-label="Filter allowlist entries"
+               data-table-filter-target="input"
+               data-action="input->table-filter#filter" />
+      </label>
+    </div>
+  </div>
+
+  <!-- Create Allowlist Entry Modal -->
+  <dialog id="create-allowlist-modal"
+          class="modal"
+          aria-labelledby="create-allowlist-title"
+          data-auto-open="<%= params[:open] == 'new' ? 'true' : 'false' %>">
+    <div class="modal-box bg-base-100 border border-base-300 max-w-lg">
+      <div class="flex items-center justify-between pb-3 border-b border-base-300">
+        <div>
+          <h2 id="create-allowlist-title" class="font-bold text-lg">Add Tenant Allowlist Entry</h2>
+          <p class="text-sm font-mono text-base-content/75">// Replicated via SHA-256 digest to Edge RAM</p>
+        </div>
+        <form method="dialog">
+          <button class="btn btn-sm btn-circle btn-ghost" aria-label="Close modal">✕</button>
+        </form>
+      </div>
+
+      <%= form_with url: allowlist_index_path, method: :post, class: "space-y-4 pt-4" do |f| %>
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <fieldset class="fieldset">
+            <legend class="fieldset-legend text-sm font-mono">Type</legend>
+            <%= f.select :target_type, [["IP", "ip"], ["CIDR", "cidr"], ["Domain", "domain"]], {}, class: "select w-full bg-base-200 text-sm" %>
+          </fieldset>
+          <fieldset class="fieldset sm:col-span-2">
+            <legend class="fieldset-legend text-sm font-mono">Target</legend>
+            <%= f.text_field :target_value, required: true, placeholder: "198.51.100.1 or 203.0.113.0/24", class: "input w-full font-mono bg-base-200/70 text-sm" %>
+          </fieldset>
+        </div>
+
+        <fieldset class="fieldset">
+          <legend class="fieldset-legend text-sm font-mono">Operational Note</legend>
+          <%= f.text_field :note, placeholder: "Office VPN / Healthcheck probe", class: "input w-full bg-base-200/70 text-sm" %>
+        </fieldset>
+
+        <div class="modal-action pt-2 border-t border-base-300">
+          <button type="button" class="btn btn-ghost font-mono text-sm" data-action="click->modal#close">Cancel</button>
+          <%= f.submit "Add Entry", class: "btn btn-primary neon-glow font-mono text-sm" %>
+        </div>
+      <% end %>
+    </div>
+    <form method="dialog" class="modal-backdrop"><button>close</button></form>
+  </dialog>
+
+  <!-- Entries Ledger -->
+  <div class="cyber-card overflow-hidden">
+    <% if visible_entries.empty? %>
+      <div class="py-12 px-6 text-center space-y-2">
+        <div class="text-base font-semibold text-base-content/90">No allowlist targets in selected scope</div>
+        <p class="text-sm font-mono text-base-content/75 max-w-md mx-auto">Add trusted office IPs, monitoring probes, or internal subnets to prevent lockout.</p>
+      </div>
+    <% else %>
+      <div tabindex="0" role="region" aria-label="Allowlist Entries" class="overflow-x-auto">
+        <table class="table">
+          <thead>
+            <tr class="border-b border-base-300 bg-base-200/50 font-mono text-sm uppercase text-base-content/75">
+              <th>Scope</th>
+              <th>Type</th>
+              <th>Target</th>
+              <th>Annotation</th>
+              <th>Created</th>
+              <th class="text-right">Control</th>
+            </tr>
+          </thead>
+          <tbody>
+            <% visible_entries.each do |entry| %>
+              <tr class="hover:bg-base-200/45 border-b border-base-300/60" data-table-filter-target="item">
+                <td>
+                  <% if entry["scope"] == "system" %>
+                    <span class="badge badge-ghost font-mono">SYSTEM</span>
+                  <% else %>
+                    <span class="badge badge-primary badge-soft font-mono">TENANT</span>
+                  <% end %>
+                </td>
+                <td><span class="badge badge-outline uppercase font-mono"><%= entry["target_type"] %></span></td>
+                <th scope="row" class="font-mono text-sm font-semibold text-primary"><%= entry["target_value"] %></th>
+                <td class="text-sm text-base-content/85"><%= entry["note"].presence || "—" %></td>
+                <td class="text-sm font-mono text-base-content/75 whitespace-nowrap"><%= format_timestamp(entry["created_at"]) %></td>
+                <td class="text-right">
+                  <% if entry["scope"] == "tenant" %>
+                    <button type="button"
+                            class="btn btn-sm bg-base-200 hover:border-error/60 border border-base-300 text-error font-mono"
+                            data-action="click->modal#open"
+                            data-modal-target="delete-allowlist-modal-<%= entry["id"] %>">
+                      Remove
+                    </button>
+                    <dialog id="delete-allowlist-modal-<%= entry["id"] %>" class="modal text-left" aria-labelledby="delete-allowlist-title-<%= entry["id"] %>">
+                      <div class="modal-box bg-base-100 border border-base-300">
+                        <h3 id="delete-allowlist-title-<%= entry["id"] %>" class="font-bold text-lg">Remove Allowlist Exemption</h3>
+                        <p class="py-3 text-sm">Remove <span class="font-mono font-semibold text-primary"><%= entry["target_value"] %></span>? It will become eligible for automated or manual bans.</p>
+                        <div class="modal-action">
+                          <form method="dialog"><button class="btn btn-sm font-mono" autofocus>Cancel</button></form>
+                          <%= button_to "Confirm Remove", allowlist_path(entry["id"]), method: :delete, class: "btn btn-error btn-sm font-mono" %>
+                        </div>
+                      </div>
+                      <form method="dialog" class="modal-backdrop"><button>close</button></form>
+                    </dialog>
+                  <% else %>
+                    <span class="font-mono text-sm text-base-content/70">LOCKED</span>
+                  <% end %>
+                </td>
+              </tr>
+            <% end %>
+          </tbody>
+        </table>
+      </div>
+      <div class="hidden py-8 px-6 text-center text-sm font-mono text-base-content/75" data-table-filter-target="empty">
+        // 0 matching exemptions
+      </div>
+    <% end %>
+  </div>
+</div>

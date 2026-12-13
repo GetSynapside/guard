@@ -1,0 +1,459 @@
+<% content_for :title, "Detection Rules — Synapside Guard" %>
+
+<%
+  all_rules = Array(@rules)
+  custom_count = all_rules.count { |r| r["is_custom"] }
+  core_count = all_rules.count { |r| rule_category(r) == "core" }
+  bots_count = all_rules.count { |r| rule_category(r) == "bots" }
+
+  active_cat = params[:category].to_s
+  visible_rules = case active_cat
+  when "core"   then all_rules.select { |r| rule_category(r) == "core" }
+  when "bots"   then all_rules.select { |r| rule_category(r) == "bots" }
+  when "custom" then all_rules.select { |r| rule_category(r) == "custom" }
+  else all_rules
+  end
+
+  requested_rule = params[:rule].to_s
+  selected_rule = visible_rules.find { |r| r["id"].to_s == requested_rule || r["rule_key"].to_s == requested_rule } || visible_rules.first
+  selected_rule_id = selected_rule ? selected_rule["id"].to_s : ""
+%>
+
+<div class="space-y-5" data-controller="rule-selector" data-rule-selector-active-value="<%= selected_rule_id %>">
+  <!-- Header & Neon CTA -->
+  <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+    <div>
+      <div class="flex flex-wrap items-center gap-2.5">
+        <h1 class="text-2xl font-bold tracking-tight">Detection Rules</h1>
+        <span class="px-2.5 py-0.5 rounded bg-primary/15 border border-primary/30 text-primary font-mono text-sm font-semibold">LAYER_1 + EDGE_BURST</span>
+      </div>
+      <p class="text-sm font-mono text-base-content/75 mt-1">// Behavioral analyzers, AI crawler governance, and local proxy circuit-breakers</p>
+    </div>
+
+    <div>
+      <button type="button"
+              class="btn btn-primary neon-glow gap-1.5 font-mono text-sm"
+              data-action="click->modal#open"
+              data-modal-target="create-rule-modal">
+        <span>+ Create Scoped Route Rule</span>
+      </button>
+    </div>
+  </div>
+
+  <!-- Category Tabs & Search -->
+  <div class="flex flex-col md:flex-row md:items-center justify-between gap-3">
+    <nav aria-label="Rule category filter" class="tabs tabs-box bg-base-100 border border-base-300 p-1 overflow-x-auto flex-nowrap">
+      <%= link_to "All (#{all_rules.size})", rules_path, class: "tab font-mono text-sm font-medium whitespace-nowrap #{active_cat.blank? ? 'tab-active text-primary' : ''}" %>
+      <%= link_to "Core L1 & L2 (#{core_count})", rules_path(category: "core"), class: "tab font-mono text-sm font-medium whitespace-nowrap #{active_cat == 'core' ? 'tab-active text-primary' : ''}" %>
+      <%= link_to "Bots & AI (#{bots_count})", rules_path(category: "bots"), class: "tab font-mono text-sm font-medium whitespace-nowrap #{active_cat == 'bots' ? 'tab-active text-primary' : ''}" %>
+      <%= link_to "Custom (#{custom_count})", rules_path(category: "custom"), class: "tab font-mono text-sm font-medium whitespace-nowrap #{active_cat == 'custom' ? 'tab-active text-primary' : ''}" %>
+    </nav>
+
+    <div class="w-full md:w-80">
+      <label class="input w-full bg-base-100 border-base-300 flex items-center gap-2 font-mono text-sm">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" class="w-4 h-4 text-primary shrink-0" aria-hidden="true">
+          <circle cx="11" cy="11" r="7" />
+          <path stroke-linecap="round" d="M20 20l-3.5-3.5" />
+        </svg>
+        <input type="search"
+               placeholder="grep rule_key, host, path..."
+               aria-label="Search detection rules"
+               data-rule-selector-target="searchInput"
+               data-action="input->rule-selector#filter" />
+      </label>
+    </div>
+  </div>
+
+  <!-- Create Scoped Route Rule Modal -->
+  <dialog id="create-rule-modal"
+          class="modal"
+          aria-labelledby="create-rule-modal-title"
+          data-auto-open="<%= params[:open] == 'new' ? 'true' : 'false' %>">
+    <div class="modal-box bg-base-100 border border-base-300 max-w-2xl">
+      <div class="flex items-center justify-between pb-3 border-b border-base-300">
+        <div>
+          <h2 id="create-rule-modal-title" class="font-bold text-lg">Create Scoped Route Rule</h2>
+          <p class="text-sm font-mono text-base-content/75">// Granular rate &amp; local burst protection for sensitive endpoints</p>
+        </div>
+        <form method="dialog">
+          <button class="btn btn-sm btn-circle btn-ghost" aria-label="Close modal">✕</button>
+        </form>
+      </div>
+
+      <%= form_with url: rules_path, method: :post, class: "space-y-4 pt-4" do |f| %>
+        <div class="rounded-box bg-base-200/60 border border-base-300 p-4 space-y-3">
+          <div class="text-sm font-mono uppercase tracking-wider text-primary">01 // Identity &amp; Mode</div>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div class="sm:col-span-2">
+              <label for="new_rule_name" class="label text-sm pb-1 text-base-content/85">Rule Name</label>
+              <%= f.text_field :name, id: "new_rule_name", required: true, placeholder: "AI Prompt Rate Limit", class: "input w-full bg-base-100 text-sm" %>
+            </div>
+            <div>
+              <label for="new_rule_mode" class="label text-sm pb-1 text-base-content/85">Detection Mode</label>
+              <%= f.select :rule_mode, [["Request Rate", "rate"], ["Auth Failures (401/403)", "auth_fail"], ["404 Burst", "404_burst"]], {}, id: "new_rule_mode", class: "select w-full bg-base-100 text-sm" %>
+            </div>
+          </div>
+        </div>
+
+        <div class="rounded-box bg-base-200/60 border border-base-300 p-4 space-y-3">
+          <div class="text-sm font-mono uppercase tracking-wider text-primary">02 // Route Matching Scope</div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label for="new_rule_hosts" class="label text-sm pb-1 text-base-content/85">Hosts (CSV)</label>
+              <%= f.text_field :hosts, id: "new_rule_hosts", placeholder: "api.example.com, *.app.local", class: "input w-full font-mono bg-base-100 text-sm" %>
+            </div>
+            <div>
+              <label for="new_rule_methods" class="label text-sm pb-1 text-base-content/85">HTTP Methods</label>
+              <%= f.text_field :methods, id: "new_rule_methods", placeholder: "POST, PUT", class: "input w-full font-mono bg-base-100 text-sm" %>
+            </div>
+            <div>
+              <label for="new_rule_path_prefixes" class="label text-sm pb-1 text-base-content/85">Path Prefixes</label>
+              <%= f.text_field :path_prefixes, id: "new_rule_path_prefixes", placeholder: "/api/login, /api/ai/", class: "input w-full font-mono bg-base-100 text-sm" %>
+            </div>
+            <div>
+              <label for="new_rule_exclude_prefixes" class="label text-sm pb-1 text-base-content/85">Exclude Prefixes</label>
+              <%= f.text_field :exclude_path_prefixes, id: "new_rule_exclude_prefixes", placeholder: "/assets/, /_next/static/, /favicon.ico", class: "input w-full font-mono bg-base-100 text-sm" %>
+            </div>
+          </div>
+        </div>
+
+        <div class="rounded-box bg-base-200/60 border border-base-300 p-4 space-y-3">
+          <div class="text-sm font-mono uppercase tracking-wider text-primary">03 // Thresholds &amp; Edge Circuit Breaker</div>
+          <div class="grid grid-cols-2 sm:grid-cols-3 gap-3">
+            <div>
+              <label for="new_rule_threshold" class="label text-sm pb-1 text-base-content/85">Backend Threshold</label>
+              <%= f.number_field :threshold, id: "new_rule_threshold", value: 20, min: 1, class: "input w-full font-mono bg-base-100 text-sm" %>
+            </div>
+            <div>
+              <label for="new_rule_window_sec" class="label text-sm pb-1 text-base-content/85">Window (sec)</label>
+              <%= f.number_field :window_sec, id: "new_rule_window_sec", value: 60, min: 1, class: "input w-full font-mono bg-base-100 text-sm" %>
+            </div>
+            <div>
+              <label for="new_rule_ban_duration_sec" class="label text-sm pb-1 text-base-content/85">Ban Duration (sec)</label>
+              <%= f.number_field :ban_duration_sec, id: "new_rule_ban_duration_sec", value: 1800, min: 0, class: "input w-full font-mono bg-base-100 text-sm" %>
+            </div>
+            <div>
+              <label for="new_rule_local_burst_limit" class="label text-sm pb-1 text-base-content/85">Edge Burst (0=inherit)</label>
+              <%= f.number_field :local_burst_limit, id: "new_rule_local_burst_limit", value: 15, min: 0, class: "input w-full font-mono bg-base-100 text-sm" %>
+            </div>
+            <div>
+              <label for="new_rule_local_burst_window_sec" class="label text-sm pb-1 text-base-content/85">Burst Window (sec)</label>
+              <%= f.number_field :local_burst_window_sec, id: "new_rule_local_burst_window_sec", value: 5, min: 1, class: "input w-full font-mono bg-base-100 text-sm" %>
+            </div>
+            <div>
+              <label for="new_rule_status_code" class="label text-sm pb-1 text-base-content/85">HTTP Code</label>
+              <%= f.select :status_code, [["429 Too Many Requests", 429], ["403 Forbidden", 403]], {}, id: "new_rule_status_code", class: "select w-full bg-base-100 text-sm" %>
+            </div>
+          </div>
+        </div>
+
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2 border-t border-base-300">
+          <div class="flex items-center gap-5 font-mono text-sm">
+            <label class="label cursor-pointer gap-2">
+              <%= f.hidden_field :enabled, value: "0" %>
+              <%= f.check_box :enabled, { checked: true, class: "toggle toggle-sm toggle-primary" }, "1", "0" %>
+              <span>ARMED</span>
+            </label>
+            <label class="label cursor-pointer gap-2">
+              <%= f.hidden_field :dry_run, value: "0" %>
+              <%= f.check_box :dry_run, { checked: false, class: "toggle toggle-sm toggle-secondary" }, "1", "0" %>
+              <span>SHADOW</span>
+            </label>
+          </div>
+
+          <div class="flex items-center justify-end gap-2">
+            <button type="button" class="btn btn-ghost font-mono text-sm" data-action="click->modal#close">Cancel</button>
+            <%= f.submit "Deploy Rule", class: "btn btn-primary neon-glow font-mono text-sm" %>
+          </div>
+        </div>
+      <% end %>
+    </div>
+    <form method="dialog" class="modal-backdrop"><button>close</button></form>
+  </dialog>
+
+  <!-- Single-Rule Workspace: Internal Rule Menu + Open Parameter Editor -->
+  <% if visible_rules.empty? %>
+    <div class="cyber-card py-12 px-6 text-center space-y-2">
+      <div class="text-base font-semibold text-base-content/90">No detection policies in selected slice</div>
+      <p class="text-sm font-mono text-base-content/75 max-w-md mx-auto">Deploy a scoped route rule to protect authentication, checkout, or AI inference endpoints.</p>
+      <div class="pt-2">
+        <button type="button" class="btn btn-primary neon-glow font-mono text-sm" data-action="click->modal#open" data-modal-target="create-rule-modal">
+          + Create Scoped Route Rule
+        </button>
+      </div>
+    </div>
+  <% else %>
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+      <!-- Internal Rule Selector Menu -->
+      <nav aria-label="Rules navigation" class="lg:col-span-4 cyber-card p-3 space-y-1.5">
+        <div class="px-2.5 pt-1 pb-0.5 text-sm font-mono uppercase tracking-wider text-base-content/70">
+          Detection Rules (<%= visible_rules.size %>)
+        </div>
+
+        <div role="tablist"
+             aria-orientation="vertical"
+             aria-label="Detection rules menu"
+             class="space-y-1 max-h-[38rem] overflow-y-auto">
+          <% visible_rules.each do |rule| %>
+            <% cfg = rule["config"] || {} %>
+            <% is_selected = rule["id"].to_s == selected_rule_id %>
+            <% cat_label, = rule_category_badge(rule) %>
+            <% search_blob = [
+                 rule_human_title(rule),
+                 rule["rule_key"],
+                 rule["description"],
+                 Array(cfg["hosts"]).join(" "),
+                 Array(cfg["path_prefixes"]).join(" "),
+                 cat_label
+               ].compact.join(" ") %>
+
+            <button type="button"
+                    role="tab"
+                    id="rule-tab-<%= rule["id"] %>"
+                    data-rule-selector-target="tab"
+                    data-rule-id="<%= rule["id"] %>"
+                    data-search-text="<%= search_blob %>"
+                    data-action="click->rule-selector#select keydown->rule-selector#keydown"
+                    aria-selected="<%= is_selected ? "true" : "false" %>"
+                    tabindex="<%= is_selected ? "0" : "-1" %>"
+                    class="w-full flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-field border border-transparent text-left text-sm font-medium text-base-content/85 hover:text-base-content hover:bg-base-200/70 transition-colors cursor-pointer">
+              <span class="flex items-center gap-2.5 min-w-0">
+                <span class="w-2 h-2 rounded-full shrink-0 <%= rule["dry_run"] ? 'bg-secondary' : (rule["enabled"] ? 'bg-primary' : 'bg-base-300') %>" aria-hidden="true"></span>
+                <span class="truncate"><%= rule_human_title(rule) %></span>
+              </span>
+              <% if rule["dry_run"] %>
+                <span class="text-sm font-mono text-secondary shrink-0">SHADOW</span>
+              <% elsif !rule["enabled"] %>
+                <span class="text-sm font-mono text-base-content/70 shrink-0">OFF</span>
+              <% end %>
+            </button>
+          <% end %>
+        </div>
+
+        <div class="hidden py-6 px-3 text-center text-sm font-mono text-base-content/75" data-rule-selector-target="empty">
+          // 0 matching rules in matrix
+        </div>
+      </nav>
+
+      <!-- Single Active Rule Detail + Open tune_parameters() -->
+      <div class="lg:col-span-8">
+        <% visible_rules.each do |rule| %>
+          <% cfg = rule["config"] || {} %>
+          <% is_selected = rule["id"].to_s == selected_rule_id %>
+          <% cat_label, cat_badge = rule_category_badge(rule) %>
+          <% hosts = Array(cfg["hosts"]) %>
+          <% methods = Array(cfg["methods"]) %>
+          <% paths = Array(cfg["path_prefixes"]) %>
+          <% field_prefix = "rule_#{rule["id"]}" %>
+
+          <div role="tabpanel"
+               id="rule-panel-<%= rule["id"] %>"
+               aria-labelledby="rule-tab-<%= rule["id"] %>"
+               data-rule-selector-target="panel"
+               data-rule-id="<%= rule["id"] %>"
+               <%= "hidden" unless is_selected %>>
+            <div class="cyber-card p-5 sm:p-6 space-y-4">
+              <div class="flex items-start justify-between gap-3">
+                <div class="flex items-start gap-3 min-w-0">
+                  <div class="w-10 h-10 rounded-xl bg-base-200 border border-base-300 text-primary flex items-center justify-center shrink-0 mt-0.5">
+                    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" class="w-5 h-5" aria-hidden="true">
+                      <polygon points="12 3 20 7.5 20 16.5 12 21 4 16.5 4 7.5 12 3" />
+                      <circle cx="12" cy="12" r="2" fill="currentColor" />
+                    </svg>
+                  </div>
+                  <div class="min-w-0">
+                    <div class="flex flex-wrap items-center gap-2">
+                      <h2 class="text-lg font-bold leading-snug"><%= rule_human_title(rule) %></h2>
+                      <span class="badge <%= cat_badge %> font-mono"><%= cat_label %></span>
+                    </div>
+                    <div class="font-mono text-sm text-primary mt-0.5 truncate">key::<%= rule["rule_key"] %></div>
+                  </div>
+                </div>
+
+                <div class="flex flex-wrap items-center gap-1.5 justify-end shrink-0">
+                  <% if rule["enabled"] %>
+                    <span class="badge badge-primary badge-soft font-mono">ARMED</span>
+                  <% else %>
+                    <span class="badge badge-ghost font-mono">OFF</span>
+                  <% end %>
+                  <% if rule["dry_run"] %>
+                    <span class="badge badge-secondary badge-soft font-mono">SHADOW</span>
+                  <% end %>
+                </div>
+              </div>
+
+              <% if rule["description"].present? %>
+                <p class="text-sm text-base-content/85 leading-relaxed"><%= rule["description"] %></p>
+              <% end %>
+
+              <!-- Summary Telemetry Chips -->
+              <% if rule["rule_key"] == "good_bots_protection" %>
+                <div class="rounded-field bg-base-200/80 border border-base-300 p-3.5 text-sm space-y-2">
+                  <div class="font-mono text-sm text-primary font-semibold">// FCrDNS + Official CIDR Bypass</div>
+                  <div class="flex flex-wrap gap-1.5 font-mono">
+                    <span class="badge badge-ghost">Googlebot</span>
+                    <span class="badge badge-ghost">Bingbot</span>
+                    <span class="badge badge-ghost">Stripe</span>
+                    <span class="badge badge-ghost">GitHub</span>
+                  </div>
+                </div>
+              <% elsif rule["rule_key"] == "ai_scraper" %>
+                <% bots = Array(cfg["bots"]) %>
+                <div class="flex flex-wrap items-center gap-2 font-mono text-sm">
+                  <span class="badge badge-outline"><%= rule["threshold"] %> req/<%= rule["window_sec"] %>s</span>
+                  <span class="badge badge-outline">HTTP <%= rule["status_code"] %></span>
+                  <span class="badge badge-secondary badge-soft"><%= bots.size %> AI signatures</span>
+                </div>
+              <% else %>
+                <div class="flex flex-wrap items-center gap-2 font-mono text-sm">
+                  <span class="badge badge-outline"><%= rule["threshold"] %> req/<%= rule["window_sec"] %>s</span>
+                  <span class="badge badge-outline">TTL <%= format_duration_human(rule["ban_duration_sec"]) %></span>
+                  <% if rule["status_code"].present? %>
+                    <span class="badge badge-outline">0x<%= rule["status_code"] %></span>
+                  <% end %>
+                  <% if cfg["local_burst_limit"].to_i > 0 %>
+                    <span class="badge badge-primary badge-soft">
+                      BURST <%= cfg["local_burst_limit"] %>/<%= cfg["local_burst_window_sec"].to_i > 0 ? cfg["local_burst_window_sec"] : 5 %>s
+                    </span>
+                  <% end %>
+                </div>
+
+                <% if hosts.any? || methods.any? || paths.any? %>
+                  <div class="flex flex-wrap items-center gap-2 font-mono text-sm text-base-content/80">
+                    <% if hosts.any? %><span class="badge badge-ghost">host=<%= hosts.join(",") %></span><% end %>
+                    <% if methods.any? %><span class="badge badge-ghost"><%= methods.join("|") %></span><% end %>
+                    <% if paths.any? %><span class="badge badge-ghost">path=<%= paths.join(",") %></span><% end %>
+                  </div>
+                <% end %>
+              <% end %>
+
+              <!-- Always-Open Policy Tuning Panel -->
+              <div class="bg-base-200/70 border border-base-300 rounded-field p-4 space-y-3.5">
+                <div class="flex items-center justify-between pb-2 border-b border-base-300">
+                  <span class="font-mono text-sm font-semibold text-primary">tune_parameters()</span>
+                  <span class="font-mono text-sm uppercase tracking-wider text-base-content/75">LIVE_EDIT</span>
+                </div>
+
+                <%= form_with url: rule_path(rule["id"]), method: :patch, class: "space-y-4" do |f| %>
+                  <%= hidden_field_tag :category, active_cat if active_cat.present? %>
+                  <%= f.hidden_field :include_config, value: "1" unless rule["rule_key"] == "good_bots_protection" %>
+                  <%= f.hidden_field :rule_mode, value: cfg["rule_mode"] if cfg["rule_mode"].present? %>
+
+                  <% if rule["rule_key"] == "good_bots_protection" %>
+                    <p class="text-sm text-base-content/85">Protects verified search crawlers and webhook CIDRs from automated bans.</p>
+                  <% elsif rule["rule_key"] == "ai_scraper" %>
+                    <% current_action = rule["dry_run"] ? "dry_run" : (cfg["action_mode"].presence || (rule["status_code"].to_i == 429 ? "rate_limit" : "ban")) %>
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div>
+                        <label for="<%= field_prefix %>_action_mode" class="label text-sm pb-1 text-base-content/85">Action</label>
+                        <%= f.select :action_mode, [["Dry-Run (Shadow)", "dry_run"], ["Rate Limit (429)", "rate_limit"], ["Ban (403)", "ban"]], { selected: current_action }, id: "#{field_prefix}_action_mode", class: "select w-full bg-base-100 text-sm" %>
+                      </div>
+                      <div>
+                        <label for="<%= field_prefix %>_threshold" class="label text-sm pb-1 text-base-content/85">Threshold</label>
+                        <%= f.number_field :threshold, id: "#{field_prefix}_threshold", value: rule["threshold"], min: 1, class: "input w-full font-mono bg-base-100 text-sm" %>
+                      </div>
+                      <div>
+                        <label for="<%= field_prefix %>_window_sec" class="label text-sm pb-1 text-base-content/85">Window (s)</label>
+                        <%= f.number_field :window_sec, id: "#{field_prefix}_window_sec", value: rule["window_sec"], min: 1, class: "input w-full font-mono bg-base-100 text-sm" %>
+                      </div>
+                    </div>
+                    <div>
+                      <label for="<%= field_prefix %>_bots" class="label text-sm pb-1 text-base-content/85">Bot Signatures</label>
+                      <%= f.text_field :bots, id: "#{field_prefix}_bots", value: Array(cfg["bots"]).join(", "), class: "input w-full font-mono bg-base-100 text-sm" %>
+                    </div>
+                    <%= f.hidden_field :ban_duration_sec, value: rule["ban_duration_sec"] %>
+                  <% else %>
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div>
+                        <label for="<%= field_prefix %>_threshold" class="label text-sm pb-1 text-base-content/85">Threshold</label>
+                        <%= f.number_field :threshold, id: "#{field_prefix}_threshold", value: rule["threshold"], min: 1, class: "input w-full font-mono bg-base-100 text-sm" %>
+                      </div>
+                      <div>
+                        <label for="<%= field_prefix %>_window_sec" class="label text-sm pb-1 text-base-content/85">Window (s)</label>
+                        <%= f.number_field :window_sec, id: "#{field_prefix}_window_sec", value: rule["window_sec"], min: 1, class: "input w-full font-mono bg-base-100 text-sm" %>
+                      </div>
+                      <div>
+                        <label for="<%= field_prefix %>_ban_duration_sec" class="label text-sm pb-1 text-base-content/85">Ban TTL (s)</label>
+                        <%= f.number_field :ban_duration_sec, id: "#{field_prefix}_ban_duration_sec", value: rule["ban_duration_sec"], min: 0, class: "input w-full font-mono bg-base-100 text-sm" %>
+                      </div>
+                    </div>
+
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label for="<%= field_prefix %>_hosts" class="label text-sm pb-1 text-base-content/85">Hosts</label>
+                        <%= f.text_field :hosts, id: "#{field_prefix}_hosts", value: Array(cfg["hosts"]).join(", "), placeholder: "*", class: "input w-full font-mono bg-base-100 text-sm" %>
+                      </div>
+                      <div>
+                        <label for="<%= field_prefix %>_methods" class="label text-sm pb-1 text-base-content/85">Methods</label>
+                        <%= f.text_field :methods, id: "#{field_prefix}_methods", value: Array(cfg["methods"]).join(", "), placeholder: "*", class: "input w-full font-mono bg-base-100 text-sm" %>
+                      </div>
+                      <div>
+                        <label for="<%= field_prefix %>_path_prefixes" class="label text-sm pb-1 text-base-content/85">Path Prefixes</label>
+                        <%= f.text_field :path_prefixes, id: "#{field_prefix}_path_prefixes", value: Array(cfg["path_prefixes"]).join(", "), placeholder: "/api/", class: "input w-full font-mono bg-base-100 text-sm" %>
+                      </div>
+                      <div>
+                        <label for="<%= field_prefix %>_exclude_prefixes" class="label text-sm pb-1 text-base-content/85">Exclude Prefixes</label>
+                        <%= f.text_field :exclude_path_prefixes, id: "#{field_prefix}_exclude_prefixes", value: Array(cfg["exclude_path_prefixes"]).join(", "), placeholder: "/assets/", class: "input w-full font-mono bg-base-100 text-sm" %>
+                      </div>
+                      <div>
+                        <label for="<%= field_prefix %>_local_burst_limit" class="label text-sm pb-1 text-base-content/85">Edge Burst Limit</label>
+                        <%= f.number_field :local_burst_limit, id: "#{field_prefix}_local_burst_limit", value: cfg["local_burst_limit"].to_i, min: 0, class: "input w-full font-mono bg-base-100 text-sm" %>
+                      </div>
+                      <div>
+                        <label for="<%= field_prefix %>_local_burst_window_sec" class="label text-sm pb-1 text-base-content/85">Burst Window (s)</label>
+                        <%= f.number_field :local_burst_window_sec, id: "#{field_prefix}_local_burst_window_sec", value: (cfg["local_burst_window_sec"].to_i > 0 ? cfg["local_burst_window_sec"].to_i : 5), min: 1, class: "input w-full font-mono bg-base-100 text-sm" %>
+                      </div>
+                    </div>
+                  <% end %>
+
+                  <div class="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-base-300">
+                    <div class="flex items-center gap-4 font-mono text-sm">
+                      <label class="label cursor-pointer gap-2">
+                        <%= f.hidden_field :enabled, value: "0" %>
+                        <%= f.check_box :enabled, { id: "#{field_prefix}_enabled", checked: rule["enabled"], class: "toggle toggle-sm toggle-primary" }, "1", "0" %>
+                        <span>ARMED</span>
+                      </label>
+                      <% unless rule["rule_key"] == "good_bots_protection" || rule["rule_key"] == "ai_scraper" %>
+                        <label class="label cursor-pointer gap-2">
+                          <%= f.hidden_field :dry_run, value: "0" %>
+                          <%= f.check_box :dry_run, { id: "#{field_prefix}_dry_run", checked: rule["dry_run"], class: "toggle toggle-sm toggle-secondary" }, "1", "0" %>
+                          <span>SHADOW</span>
+                        </label>
+                      <% end %>
+                    </div>
+
+                    <div class="flex items-center gap-2">
+                      <% if rule["is_custom"] %>
+                        <button type="button"
+                                class="btn btn-sm btn-ghost text-error font-mono"
+                                data-action="click->modal#open"
+                                data-modal-target="delete-rule-modal-<%= rule["id"] %>">
+                          Delete
+                        </button>
+                      <% end %>
+                      <%= f.submit "Commit", class: "btn btn-sm btn-primary neon-glow font-mono" %>
+                    </div>
+                  </div>
+                <% end %>
+              </div>
+
+              <% if rule["is_custom"] %>
+                <dialog id="delete-rule-modal-<%= rule["id"] %>" class="modal text-left" aria-labelledby="delete-rule-title-<%= rule["id"] %>">
+                  <div class="modal-box bg-base-100 border border-base-300">
+                    <h3 id="delete-rule-title-<%= rule["id"] %>" class="font-bold text-lg">Delete Custom Rule</h3>
+                    <p class="py-3 text-sm">Delete scoped rule <span class="font-mono font-semibold text-primary"><%= rule["rule_key"] %></span>? Edge bouncers will evict its burst policy on next sync.</p>
+                    <div class="modal-action">
+                      <form method="dialog"><button class="btn btn-sm font-mono" autofocus>Cancel</button></form>
+                      <%= button_to "Confirm Delete", rule_path(rule["id"]), method: :delete, class: "btn btn-error btn-sm font-mono" %>
+                    </div>
+                  </div>
+                  <form method="dialog" class="modal-backdrop"><button>close</button></form>
+                </dialog>
+              <% end %>
+            </div>
+          </div>
+        <% end %>
+      </div>
+    </div>
+  <% end %>
+</div>

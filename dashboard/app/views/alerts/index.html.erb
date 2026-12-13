@@ -1,0 +1,270 @@
+<% content_for :title, "Real-Time Alerts — Synapside Guard" %>
+
+<%
+  all_alerts = Array(@alerts)
+  enabled_alerts = all_alerts.count { |c| c["enabled"] }
+  error_alerts = all_alerts.count { |c| c["last_error"].present? }
+%>
+
+<div class="space-y-5" data-controller="table-filter">
+  <!-- Header & Neon CTA -->
+  <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+    <div>
+      <div class="flex flex-wrap items-center gap-2.5">
+        <h1 class="text-2xl font-bold tracking-tight">Real-Time Alerts</h1>
+        <span class="px-2.5 py-0.5 rounded bg-primary/15 border border-primary/30 text-primary font-mono text-sm font-semibold">SSRF::GUARDED</span>
+      </div>
+      <p class="text-sm font-mono text-base-content/75 mt-1">// Asynchronous SOC dispatchers — Discord, Telegram, Slack &amp; HMAC-SHA256 Webhooks</p>
+    </div>
+
+    <div>
+      <button type="button"
+              class="btn btn-primary neon-glow gap-1.5 font-mono text-sm"
+              data-action="click->modal#open"
+              data-modal-target="create-alert-modal">
+        <span>+ Add Alert Channel</span>
+      </button>
+    </div>
+  </div>
+
+  <!-- Stackwise Bar-Sparkline KPIs -->
+  <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+    <div class="cyber-card p-4 flex flex-col justify-between gap-3">
+      <div>
+        <div class="text-sm text-base-content/75">Configured channels</div>
+        <div class="text-3xl font-bold tabular-nums mt-0.5"><%= all_alerts.size %></div>
+      </div>
+      <div class="grid grid-cols-12 items-end gap-1 h-4" aria-hidden="true">
+        <% sparkline_bar_classes(all_alerts.size, seed: 1).each_with_index do |h_cls, idx| %>
+          <span class="w-full rounded-[2px] <%= h_cls %> <%= idx == 11 ? 'bg-primary neon-glow' : 'bg-base-300' %>"></span>
+        <% end %>
+      </div>
+    </div>
+
+    <div class="cyber-card p-4 flex flex-col justify-between gap-3">
+      <div>
+        <div class="text-sm text-base-content/75">Armed dispatchers</div>
+        <div class="text-3xl font-bold text-primary tabular-nums mt-0.5"><%= enabled_alerts %></div>
+      </div>
+      <div class="grid grid-cols-12 items-end gap-1 h-4" aria-hidden="true">
+        <% sparkline_bar_classes(enabled_alerts, seed: 4).each_with_index do |h_cls, idx| %>
+          <span class="w-full rounded-[2px] <%= h_cls %> <%= idx == 11 ? 'bg-secondary neon-glow' : 'bg-base-300' %>"></span>
+        <% end %>
+      </div>
+    </div>
+
+    <div class="cyber-card p-4 flex flex-col justify-between gap-3">
+      <div>
+        <div class="text-sm text-base-content/75">Delivery health</div>
+        <div class="text-3xl font-bold <%= error_alerts > 0 ? 'text-error' : 'text-accent' %> font-mono mt-0.5">
+          <%= error_alerts > 0 ? "#{error_alerts} ERR" : "NOMINAL" %>
+        </div>
+      </div>
+      <div class="grid grid-cols-12 items-end gap-1 h-4" aria-hidden="true">
+        <% sparkline_bar_classes(error_alerts > 0 ? error_alerts : 100, seed: 6).each_with_index do |h_cls, idx| %>
+          <span class="w-full rounded-[2px] <%= h_cls %> <%= idx == 11 ? (error_alerts > 0 ? 'bg-error' : 'bg-accent neon-glow') : 'bg-base-300' %>"></span>
+        <% end %>
+      </div>
+    </div>
+  </div>
+
+  <!-- Add Alert Channel Modal -->
+  <dialog id="create-alert-modal"
+          class="modal"
+          aria-labelledby="create-alert-modal-title"
+          data-auto-open="<%= params[:open] == 'new' ? 'true' : 'false' %>">
+    <div class="modal-box bg-base-100 border border-base-300 max-w-xl" data-controller="alert-form">
+      <div class="flex items-center justify-between pb-3 border-b border-base-300">
+        <div>
+          <h2 id="create-alert-modal-title" class="font-bold text-lg">Add Alert Channel</h2>
+          <p class="text-sm font-mono text-base-content/75">// Per-target cooldowns &amp; strict outbound SSRF filtering</p>
+        </div>
+        <form method="dialog">
+          <button class="btn btn-sm btn-circle btn-ghost" aria-label="Close modal">✕</button>
+        </form>
+      </div>
+
+      <%= form_with url: alerts_path, method: :post, class: "space-y-4 pt-4" do |f| %>
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div class="sm:col-span-2">
+            <label class="label text-sm font-mono pb-1">Channel Name</label>
+            <%= f.text_field :name, required: true, placeholder: "SOC Discord", class: "input w-full bg-base-200/70 text-sm" %>
+          </div>
+          <div>
+            <label class="label text-sm font-mono pb-1">Provider</label>
+            <%= f.select :channel_type,
+                  [["Discord Webhook", "discord"], ["Telegram Bot", "telegram"], ["Slack Webhook", "slack"], ["JSON Webhook (HMAC)", "webhook"]],
+                  {},
+                  class: "select w-full bg-base-200 text-sm",
+                  data: { alert_form_target: "channelType", action: "change->alert-form#toggle" } %>
+          </div>
+        </div>
+
+        <div data-alert-form-target="webhookGroup">
+          <label class="label text-sm font-mono pb-1">HTTPS Webhook URL</label>
+          <%= f.url_field :webhook_url, placeholder: "https://discord.com/api/webhooks/...", class: "input w-full font-mono bg-base-200/70 text-sm", data: { alert_form_target: "webhookInput" } %>
+        </div>
+
+        <div class="hidden grid grid-cols-1 sm:grid-cols-2 gap-3" data-alert-form-target="telegramGroup">
+          <div>
+            <label class="label text-sm font-mono pb-1">Telegram Bot Token</label>
+            <%= f.password_field :bot_token, autocomplete: "off", placeholder: "123456789:AA...", class: "input w-full font-mono bg-base-200/70 text-sm", data: { alert_form_target: "botTokenInput" } %>
+          </div>
+          <div>
+            <label class="label text-sm font-mono pb-1">Telegram Chat ID</label>
+            <%= f.text_field :chat_id, placeholder: "-1001234567890", class: "input w-full font-mono bg-base-200/70 text-sm", data: { alert_form_target: "chatIdInput" } %>
+          </div>
+        </div>
+
+        <div class="hidden" data-alert-form-target="hmacGroup">
+          <label class="label text-sm font-mono pb-1">HMAC-SHA256 Secret (optional)</label>
+          <%= f.password_field :hmac_secret, autocomplete: "off", placeholder: "Signs X-Synapside-Signature header", class: "input w-full font-mono bg-base-200/70 text-sm" %>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+          <div>
+            <label class="label text-sm font-mono pb-1">Cooldown (sec)</label>
+            <%= f.number_field :cooldown_sec, value: 300, min: 0, max: 86400, class: "input w-full font-mono bg-base-200/70 text-sm" %>
+          </div>
+          <div class="flex items-center gap-4 h-10 font-mono text-sm">
+            <label class="label cursor-pointer gap-2">
+              <%= f.hidden_field :enabled, value: "0" %>
+              <%= f.check_box :enabled, { checked: true, class: "toggle toggle-sm toggle-primary" }, "1", "0" %>
+              <span>ARMED</span>
+            </label>
+            <label class="label cursor-pointer gap-2">
+              <%= f.hidden_field :notify_dry_run, value: "0" %>
+              <%= f.check_box :notify_dry_run, { checked: false, class: "toggle toggle-sm toggle-secondary" }, "1", "0" %>
+              <span>+SHADOW</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="modal-action pt-2 border-t border-base-300">
+          <button type="button" class="btn btn-ghost font-mono text-sm" data-action="click->modal#close">Cancel</button>
+          <%= f.submit "Add Channel", class: "btn btn-primary neon-glow font-mono text-sm" %>
+        </div>
+      <% end %>
+    </div>
+    <form method="dialog" class="modal-backdrop"><button>close</button></form>
+  </dialog>
+
+  <!-- Configured Channels Card -->
+  <div class="cyber-card overflow-hidden">
+    <div class="px-5 py-4 border-b border-base-300 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div>
+        <h2 class="text-base font-semibold">Configured Dispatch Channels</h2>
+        <p class="text-sm font-mono text-base-content/75">Test connectivity, toggle dispatchers, or inspect last webhook response</p>
+      </div>
+
+      <% if all_alerts.any? %>
+        <div class="w-full sm:w-72">
+          <label class="input w-full bg-base-200/70 border-base-300 flex items-center gap-2 font-mono text-sm">
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" class="w-4 h-4 text-primary shrink-0" aria-hidden="true">
+              <circle cx="11" cy="11" r="7" />
+              <path stroke-linecap="round" d="M20 20l-3.5-3.5" />
+            </svg>
+            <input type="search"
+                   placeholder="grep channel..."
+                   aria-label="Filter alert channels"
+                   data-table-filter-target="input"
+                   data-action="input->table-filter#filter" />
+          </label>
+        </div>
+      <% end %>
+    </div>
+
+    <% if all_alerts.empty? %>
+      <div class="py-12 px-6 text-center space-y-2">
+        <div class="text-base font-semibold text-base-content/90">No alert channels configured yet</div>
+        <p class="text-sm font-mono text-base-content/75 max-w-md mx-auto">Connect Discord, Telegram, Slack, or a signed webhook to receive live ban alerts.</p>
+        <div class="pt-2">
+          <button type="button" class="btn btn-primary neon-glow font-mono text-sm" data-action="click->modal#open" data-modal-target="create-alert-modal">
+            + Add First Channel
+          </button>
+        </div>
+      </div>
+    <% else %>
+      <div tabindex="0" role="region" aria-label="Configured Alert Channels" class="overflow-x-auto">
+        <table class="table">
+          <thead>
+            <tr class="border-b border-base-300 bg-base-200/50 font-mono text-sm uppercase text-base-content/75">
+              <th>Channel</th>
+              <th>Provider</th>
+              <th>Destination (Masked)</th>
+              <th>Cooldown</th>
+              <th>Last Dispatch</th>
+              <th>State</th>
+              <th class="text-right">Controls</th>
+            </tr>
+          </thead>
+          <tbody>
+            <% all_alerts.each do |ch| %>
+              <tr class="hover:bg-base-200/45 border-b border-base-300/60" data-table-filter-target="item">
+                <th scope="row" class="font-semibold text-sm"><%= ch["name"] %></th>
+                <td>
+                  <span class="badge <%= alert_provider_badge_class(ch["channel_type"]) %> uppercase font-mono">
+                    <%= ch["channel_type"] %>
+                  </span>
+                </td>
+                <td class="font-mono text-sm text-base-content/80"><%= ch["target_masked"] %></td>
+                <td class="font-mono text-sm whitespace-nowrap">
+                  <span><%= ch["cooldown_sec"] %>s</span>
+                  <% if ch["notify_dry_run"] %>
+                    <span class="badge badge-secondary badge-soft ml-1">+SHADOW</span>
+                  <% end %>
+                </td>
+                <td class="text-sm font-mono">
+                  <% if ch["last_error"].present? %>
+                    <span class="text-error"><%= ch["last_error"] %></span>
+                  <% elsif ch["last_sent_at"].present? %>
+                    <span class="text-base-content/80"><%= format_timestamp(ch["last_sent_at"]) %></span>
+                  <% else %>
+                    <span class="text-base-content/70">STANDBY</span>
+                  <% end %>
+                </td>
+                <td>
+                  <% if ch["enabled"] %>
+                    <span class="badge badge-primary badge-soft font-mono">ARMED</span>
+                  <% else %>
+                    <span class="badge badge-ghost font-mono">PAUSED</span>
+                  <% end %>
+                </td>
+                <td class="text-right">
+                  <div class="flex items-center justify-end gap-1.5 font-mono">
+                    <%= button_to "Ping", test_alert_path(ch["id"]), method: :post, class: "btn btn-sm bg-base-200 hover:border-primary/60 border border-base-300 font-normal" %>
+                    <%= form_with url: alert_path(ch["id"]), method: :patch, class: "inline" do |f| %>
+                      <%= f.hidden_field :enabled, value: (ch["enabled"] ? "0" : "1") %>
+                      <%= f.submit (ch["enabled"] ? "Pause" : "Arm"), class: "btn btn-sm btn-ghost font-normal" %>
+                    <% end %>
+                    <button type="button"
+                            class="btn btn-sm btn-ghost text-error font-normal"
+                            data-action="click->modal#open"
+                            data-modal-target="delete-alert-modal-<%= ch["id"] %>">
+                      Delete
+                    </button>
+                  </div>
+
+                  <dialog id="delete-alert-modal-<%= ch["id"] %>" class="modal text-left" aria-labelledby="delete-alert-title-<%= ch["id"] %>">
+                    <div class="modal-box bg-base-100 border border-base-300">
+                      <h3 id="delete-alert-title-<%= ch["id"] %>" class="font-bold text-lg">Delete Alert Channel</h3>
+                      <p class="py-3 text-sm">Remove channel <span class="font-semibold text-primary"><%= ch["name"] %></span> (<span class="font-mono"><%= ch["target_masked"] %></span>)?</p>
+                      <div class="modal-action">
+                        <form method="dialog"><button class="btn btn-sm font-mono" autofocus>Cancel</button></form>
+                        <%= button_to "Confirm Delete", alert_path(ch["id"]), method: :delete, class: "btn btn-error btn-sm font-mono" %>
+                      </div>
+                    </div>
+                    <form method="dialog" class="modal-backdrop"><button>close</button></form>
+                  </dialog>
+                </td>
+              </tr>
+            <% end %>
+          </tbody>
+        </table>
+      </div>
+      <div class="hidden py-8 px-6 text-center text-sm font-mono text-base-content/75" data-table-filter-target="empty">
+        // 0 matching channels
+      </div>
+    <% end %>
+  </div>
+</div>

@@ -1,0 +1,78 @@
+services:
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_DB: synapside_guard
+      POSTGRES_USER: guard
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5433}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U guard -d synapside_guard"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+    volumes:
+      - pg18_data:/var/lib/postgresql
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      LISTEN_ADDR: ":8080"
+      DATABASE_URL: "postgres://guard:${POSTGRES_PASSWORD}@postgres:5432/synapside_guard?sslmode=disable"
+      ADMIN_API_KEY: ${GUARD_ADMIN_API_KEY:?Set GUARD_ADMIN_API_KEY in .env}
+      BOOTSTRAP_AGENT_KEY: ${GUARD_AGENT_API_KEY:?Set GUARD_AGENT_API_KEY in .env}
+      RETENTION_DAYS: "7"
+    ports:
+      - "127.0.0.1:${BACKEND_PORT:-8090}:8080"
+
+  traefik:
+    image: traefik:v3.2
+    depends_on:
+      - backend
+      - whoami
+    command:
+      - "--api.insecure=true"
+      - "--providers.file.directory=/etc/traefik/dynamic"
+      - "--providers.file.watch=true"
+      - "--entrypoints.web.address=:80"
+      - "--experimental.localPlugins.synapsideguard.moduleName=github.com/getSynapside/guard-bouncer"
+      - "--log.level=INFO"
+    ports:
+      - "127.0.0.1:8000:80"
+      - "127.0.0.1:8081:8080"
+    volumes:
+      - ./plugin:/plugins-local/src/github.com/getSynapside/guard-bouncer:ro
+      - ./deploy/traefik-dynamic.yml:/etc/traefik/dynamic/guard.yml:ro
+
+  whoami:
+    image: traefik/whoami:v1.10
+
+  dashboard:
+    build:
+      context: ./dashboard
+      dockerfile: Dockerfile
+    depends_on:
+      - backend
+    environment:
+      RAILS_ENV: production
+      RAILS_FORCE_SSL: "false"
+      # Local development defaults only. Always override in production!
+      SECRET_KEY_BASE: ${DASHBOARD_SECRET_KEY_BASE:-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef}
+      GUARD_BACKEND_URL: "http://backend:8080"
+      GUARD_ADMIN_API_KEY: ${GUARD_ADMIN_API_KEY:?Set GUARD_ADMIN_API_KEY in .env}
+      DASHBOARD_ADMIN_EMAIL: ${DASHBOARD_ADMIN_EMAIL:-admin@synapside.local}
+      DASHBOARD_ADMIN_PASSWORD: ${DASHBOARD_ADMIN_PASSWORD:-synapside_local_admin_123}
+    ports:
+      - "127.0.0.1:${DASHBOARD_PORT:-3000}:80"
+    volumes:
+      - dashboard_storage:/rails/storage
+
+volumes:
+  pg18_data:
+  dashboard_storage:

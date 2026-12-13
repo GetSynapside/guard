@@ -1,0 +1,354 @@
+<% content_for :title, "Edge Agents — Synapside Guard" %>
+
+<%
+  all_agents = Array(@agents)
+  active_agents_count = all_agents.count { |a| a["is_active"] }
+  default_agent_id = @created_agent_name.presence || all_agents.first&.dig("name").presence || "coolify-prod-01"
+  initial_tab = (@created_api_key.present? || params[:tab] == "deploy") ? "deploy" : "nodes"
+%>
+
+<div class="space-y-5" data-controller="tabs" data-tabs-active-value="<%= initial_tab %>">
+  <!-- Header & Register CTA -->
+  <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+    <div>
+      <div class="flex flex-wrap items-center gap-2.5">
+        <h1 class="text-2xl font-bold tracking-tight">Edge Agents</h1>
+        <span class="px-2.5 py-0.5 rounded bg-primary/15 border border-primary/30 text-primary font-mono text-sm font-semibold">YAEGI::ZERO_DEPS</span>
+      </div>
+      <p class="text-sm font-mono text-base-content/75 mt-1">// Traefik v3 / Coolify proxy bouncers connected to Control Plane</p>
+    </div>
+
+    <div>
+      <button type="button"
+              class="btn btn-primary neon-glow gap-1.5 font-mono text-sm"
+              data-action="click->modal#open"
+              data-modal-target="create-agent-modal">
+        <span>+ Register New Agent</span>
+      </button>
+    </div>
+  </div>
+
+  <!-- One-Time API Key Provisioned Alert -->
+  <% if @created_api_key.present? %>
+    <div role="alert" class="cyber-card border-primary/50 p-4 space-y-2.5 neon-glow" data-controller="clipboard">
+      <div class="flex flex-wrap items-center justify-between w-full gap-2">
+        <div class="font-mono text-sm">
+          <span class="text-primary font-bold">[SECRET::PROVISIONED]</span>
+          <span>Agent API Key for <strong><%= @created_agent_name %></strong> (shown once):</span>
+        </div>
+        <button type="button"
+                class="btn btn-sm btn-primary neon-glow font-mono"
+                data-clipboard-target="button"
+                data-action="click->clipboard#copy">
+          Copy Key
+        </button>
+      </div>
+      <code class="block font-mono text-sm bg-base-200 px-3 py-2 rounded-field border border-base-300 w-full break-all text-primary" data-clipboard-target="source"><%= @created_api_key %></code>
+      <div class="text-sm font-mono text-base-content/75">// Pre-filled automatically in Coolify Proxy YAML Generator below.</div>
+    </div>
+  <% end %>
+
+  <!-- Stackwise Bar-Sparkline KPIs -->
+  <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+    <div class="cyber-card p-4 flex flex-col justify-between gap-3">
+      <div>
+        <div class="text-sm text-base-content/75">Registered nodes</div>
+        <div class="text-3xl font-bold tabular-nums mt-0.5"><%= all_agents.size %></div>
+      </div>
+      <div class="grid grid-cols-12 items-end gap-1 h-4" aria-hidden="true">
+        <% sparkline_bar_classes(all_agents.size, seed: 2).each_with_index do |h_cls, idx| %>
+          <span class="w-full rounded-[2px] <%= h_cls %> <%= idx == 11 ? 'bg-primary neon-glow' : 'bg-base-300' %>"></span>
+        <% end %>
+      </div>
+    </div>
+
+    <div class="cyber-card p-4 flex flex-col justify-between gap-3">
+      <div>
+        <div class="text-sm text-base-content/75">Online bouncers</div>
+        <div class="text-3xl font-bold text-primary tabular-nums mt-0.5"><%= active_agents_count %></div>
+      </div>
+      <div class="grid grid-cols-12 items-end gap-1 h-4" aria-hidden="true">
+        <% sparkline_bar_classes(active_agents_count, seed: 5).each_with_index do |h_cls, idx| %>
+          <span class="w-full rounded-[2px] <%= h_cls %> <%= idx == 11 ? 'bg-secondary neon-glow' : 'bg-base-300' %>"></span>
+        <% end %>
+      </div>
+    </div>
+
+    <div class="cyber-card p-4 flex flex-col justify-between gap-3">
+      <div>
+        <div class="text-sm text-base-content/75">Hot-path architecture</div>
+        <div class="text-lg font-mono font-bold text-accent mt-1">ATOMIC_RAM // 0ms IO</div>
+      </div>
+      <div class="grid grid-cols-12 items-end gap-1 h-4" aria-hidden="true">
+        <% sparkline_bar_classes(120, seed: 3).each_with_index do |h_cls, idx| %>
+          <span class="w-full rounded-[2px] <%= h_cls %> <%= idx == 11 ? 'bg-accent neon-glow' : 'bg-base-300' %>"></span>
+        <% end %>
+      </div>
+    </div>
+  </div>
+
+  <!-- Register New Agent Modal -->
+  <dialog id="create-agent-modal"
+          class="modal"
+          aria-labelledby="create-agent-title"
+          data-auto-open="<%= params[:open] == 'new' ? 'true' : 'false' %>">
+    <div class="modal-box bg-base-100 border border-base-300 max-w-md">
+      <div class="flex items-center justify-between pb-3 border-b border-base-300">
+        <div>
+          <h2 id="create-agent-title" class="font-bold text-lg">Register New Agent</h2>
+          <p class="text-sm font-mono text-base-content/75">// Issues scoped Bearer credentials for Edge Bouncer</p>
+        </div>
+        <form method="dialog">
+          <button class="btn btn-sm btn-circle btn-ghost" aria-label="Close modal">✕</button>
+        </form>
+      </div>
+
+      <%= form_with url: agents_path, method: :post, class: "space-y-4 pt-4" do |f| %>
+        <fieldset class="fieldset">
+          <legend class="fieldset-legend text-sm font-mono">Node Identifier</legend>
+          <%= f.text_field :name, required: true, placeholder: "coolify-prod-br-01", class: "input w-full font-mono bg-base-200/70 text-sm" %>
+        </fieldset>
+
+        <fieldset class="fieldset">
+          <legend class="fieldset-legend text-sm font-mono">Proxy Runtime</legend>
+          <%= f.select :agent_type, [["Traefik v3 (Coolify)", "traefik"], ["Caddy (Roadmap)", "caddy"]], {}, class: "select w-full bg-base-200 text-sm" %>
+        </fieldset>
+
+        <div class="modal-action pt-2 border-t border-base-300">
+          <button type="button" class="btn btn-ghost font-mono text-sm" data-action="click->modal#close">Cancel</button>
+          <%= f.submit "Create Agent", class: "btn btn-primary neon-glow font-mono text-sm" %>
+        </div>
+      <% end %>
+    </div>
+    <form method="dialog" class="modal-backdrop"><button>close</button></form>
+  </dialog>
+
+  <!-- Accessible Tabs: Connected Nodes vs Coolify Proxy YAML Generator -->
+  <div class="space-y-4">
+    <div role="tablist" aria-label="Edge Agents Sections" class="tabs tabs-box bg-base-100 border border-base-300 p-1 w-fit">
+      <button type="button"
+              role="tab"
+              id="tab-nodes"
+              data-tabs-target="tab"
+              data-tab-id="nodes"
+              data-action="click->tabs#select keydown->tabs#keydown"
+              aria-selected="<%= initial_tab == 'nodes' ? 'true' : 'false' %>"
+              class="tab font-mono text-sm font-medium px-4">
+        Connected Nodes (<%= all_agents.size %>)
+      </button>
+      <button type="button"
+              role="tab"
+              id="tab-deploy"
+              data-tabs-target="tab"
+              data-tab-id="deploy"
+              data-action="click->tabs#select keydown->tabs#keydown"
+              aria-selected="<%= initial_tab == 'deploy' ? 'true' : 'false' %>"
+              class="tab font-mono text-sm font-medium px-4">
+        Coolify Proxy YAML Generator
+      </button>
+    </div>
+
+    <!-- Panel 1: Connected Agents -->
+    <div role="tabpanel"
+         aria-labelledby="tab-nodes"
+         data-tabs-target="panel"
+         data-tab-id="nodes"
+         <%= "hidden" unless initial_tab == "nodes" %>>
+      <div class="cyber-card overflow-hidden">
+        <% if all_agents.empty? %>
+          <div class="py-12 px-6 text-center space-y-2">
+            <div class="text-base font-semibold text-base-content/90">No Edge Agents registered yet</div>
+            <p class="text-sm font-mono text-base-content/75 max-w-md mx-auto">Provision an agent key and deploy the dynamic YAML to connect your Coolify / Traefik proxy.</p>
+            <div class="pt-2">
+              <button type="button" class="btn btn-primary neon-glow font-mono text-sm" data-action="click->modal#open" data-modal-target="create-agent-modal">
+                + Register First Agent
+              </button>
+            </div>
+          </div>
+        <% else %>
+          <div tabindex="0" role="region" aria-label="Connected Edge Agents" class="overflow-x-auto">
+            <table class="table">
+              <thead>
+                <tr class="border-b border-base-300 bg-base-200/50 font-mono text-sm uppercase text-base-content/75">
+                  <th>Node ID</th>
+                  <th>Runtime</th>
+                  <th>Token Prefix</th>
+                  <th>Cursor</th>
+                  <th>Last Heartbeat</th>
+                  <th>Link</th>
+                  <th class="text-right">Config</th>
+                </tr>
+              </thead>
+              <tbody>
+                <% all_agents.each do |agent| %>
+                  <tr class="hover:bg-base-200/45 border-b border-base-300/60">
+                    <th scope="row" class="font-mono text-sm font-semibold">
+                      <div class="flex items-center gap-2">
+                        <span class="w-2 h-2 rounded-full <%= agent["is_active"] ? 'bg-primary live-dot' : 'bg-base-300' %>" aria-hidden="true"></span>
+                        <span><%= agent["name"] %></span>
+                      </div>
+                    </th>
+                    <td><span class="badge badge-ghost uppercase font-mono"><%= agent["agent_type"] %></span></td>
+                    <td class="font-mono text-sm text-base-content/80"><%= agent["api_key_prefix"] %>…</td>
+                    <td><span class="badge badge-outline font-mono text-primary">#<%= agent["last_cursor"] %></span></td>
+                    <td class="text-sm font-mono text-base-content/75 whitespace-nowrap">
+                      <% if agent["last_seen_at"].present? %>
+                        <span><%= format_timestamp(agent["last_seen_at"]) %></span>
+                        <% if (rel = format_relative_time(agent["last_seen_at"])) %>
+                          <span class="text-primary ml-1">(<%= rel %>)</span>
+                        <% end %>
+                      <% else %>
+                        <span class="text-base-content/70">AWAITING_SYNC</span>
+                      <% end %>
+                    </td>
+                    <td>
+                      <% if agent["is_active"] %>
+                        <span class="badge badge-primary badge-soft font-mono">ONLINE</span>
+                      <% else %>
+                        <span class="badge badge-ghost font-mono">IDLE</span>
+                      <% end %>
+                    </td>
+                    <td class="text-right">
+                      <button type="button"
+                              class="btn btn-sm bg-base-200 hover:border-primary/60 border border-base-300 font-mono"
+                              data-agent-name="<%= agent["name"] %>"
+                              data-action="click->tabs#selectAgentYaml">
+                        YAML →
+                      </button>
+                    </td>
+                  </tr>
+                <% end %>
+              </tbody>
+            </table>
+          </div>
+        <% end %>
+      </div>
+    </div>
+
+    <!-- Panel 2: Coolify Proxy YAML Generator -->
+    <div role="tabpanel"
+         aria-labelledby="tab-deploy"
+         data-tabs-target="panel"
+         data-tab-id="deploy"
+         <%= "hidden" unless initial_tab == "deploy" %>>
+      <div class="cyber-card p-5 space-y-5" data-controller="coolify-config">
+        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3 border-b border-base-300">
+          <div>
+            <h2 class="text-lg font-bold">Coolify Proxy YAML Generator</h2>
+            <p class="text-sm font-mono text-base-content/75">// Deploy target: <code>/data/coolify/proxy/dynamic/guard.yml</code></p>
+          </div>
+          <div class="flex items-center gap-2">
+            <span role="status" class="text-sm font-mono text-primary font-semibold" data-coolify-config-target="copyStatus"></span>
+            <button type="button"
+                    class="btn btn-primary neon-glow min-w-6 min-h-6 font-mono text-sm"
+                    data-coolify-config-target="copyButton"
+                    data-action="click->coolify-config#copy">
+              Copy YAML
+            </button>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          <!-- Left Parameters -->
+          <div class="lg:col-span-6 space-y-4">
+            <div class="rounded-box bg-base-200/60 border border-base-300 p-4 space-y-3">
+              <div class="text-sm font-mono uppercase tracking-wider text-primary">01 // Control Plane &amp; Agent Identity</div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div class="sm:col-span-2">
+                  <label class="label text-sm pb-1">Backend URL</label>
+                  <input type="text"
+                         value="<%= ENV.fetch("GUARD_PUBLIC_BACKEND_URL", "https://guard.yourdomain.com") %>"
+                         class="input w-full font-mono bg-base-100 text-sm"
+                         data-coolify-config-target="backendUrl"
+                         data-action="input->coolify-config#render" />
+                </div>
+                <div>
+                  <label class="label text-sm pb-1">Agent ID</label>
+                  <input type="text"
+                         id="coolify-agent-id-input"
+                         value="<%= default_agent_id %>"
+                         class="input w-full font-mono bg-base-100 text-sm"
+                         data-coolify-config-target="agentId"
+                         data-action="input->coolify-config#render" />
+                </div>
+                <div>
+                  <label class="label text-sm pb-1">Agent API Key</label>
+                  <input type="text"
+                         value="<%= @created_api_key.presence || "tg_live_xxxxxxxxxxxxxxxx" %>"
+                         autocomplete="off"
+                         class="input w-full font-mono bg-base-100 text-sm"
+                         data-coolify-config-target="apiKey"
+                         data-action="input->coolify-config#render" />
+                </div>
+              </div>
+            </div>
+
+            <div class="rounded-box bg-base-200/60 border border-base-300 p-4 space-y-3">
+              <div class="text-sm font-mono uppercase tracking-wider text-primary">02 // Real IP Anti-Spoofing</div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label class="label text-sm pb-1">Trusted Header</label>
+                  <select class="select w-full bg-base-100 text-sm"
+                          data-coolify-config-target="trustedHeader"
+                          data-action="change->coolify-config#render">
+                    <option value="CF-Connecting-IP">CF-Connecting-IP (Cloudflare)</option>
+                    <option value="X-Forwarded-For">X-Forwarded-For (Reverse Proxy)</option>
+                    <option value="X-Real-IP">X-Real-IP</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="label text-sm pb-1">Trusted Proxy CIDRs</label>
+                  <select class="select w-full bg-base-100 text-sm"
+                          data-coolify-config-target="trustedPreset"
+                          data-action="change->coolify-config#render">
+                    <option value="coolify">Coolify / Docker Private (RFC1918)</option>
+                    <option value="cloudflare">Coolify + Cloudflare IPv4 Ranges</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            <div class="rounded-box bg-base-200/60 border border-base-300 p-4 space-y-3">
+              <div class="text-sm font-mono uppercase tracking-wider text-primary">03 // Cadence &amp; Local Circuit Breaker</div>
+              <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                <div>
+                  <label class="label text-sm pb-1">Sync</label>
+                  <input type="text" value="5s" class="input w-full font-mono bg-base-100 text-sm" data-coolify-config-target="syncInterval" data-action="input->coolify-config#render" />
+                </div>
+                <div>
+                  <label class="label text-sm pb-1">Flush</label>
+                  <input type="text" value="5s" class="input w-full font-mono bg-base-100 text-sm" data-coolify-config-target="flushInterval" data-action="input->coolify-config#render" />
+                </div>
+                <div>
+                  <label class="label text-sm pb-1">Burst</label>
+                  <input type="number" value="200" min="0" class="input w-full font-mono bg-base-100 text-sm" data-coolify-config-target="burstLimit" data-action="input->coolify-config#render" />
+                </div>
+                <div>
+                  <label class="label text-sm pb-1">Window</label>
+                  <input type="text" value="5s" class="input w-full font-mono bg-base-100 text-sm" data-coolify-config-target="burstWindow" data-action="input->coolify-config#render" />
+                </div>
+              </div>
+              <div>
+                <label class="label text-sm pb-1">Burst Exclude Prefixes</label>
+                <input type="text"
+                       value="/assets/, /_next/static/, /favicon.ico"
+                       class="input w-full font-mono bg-base-100 text-sm"
+                       data-coolify-config-target="excludePaths"
+                       data-action="input->coolify-config#render" />
+              </div>
+            </div>
+          </div>
+
+          <!-- Right Terminal YAML Output -->
+          <div class="lg:col-span-6 space-y-2">
+            <div class="flex items-center justify-between text-sm font-mono text-base-content/75 px-1">
+              <span>/data/coolify/proxy/dynamic/guard.yml</span>
+              <span class="text-primary">traefik::dynamic</span>
+            </div>
+            <pre class="bg-base-200 border border-primary/25 p-4 rounded-box text-sm font-mono overflow-x-auto max-h-116 leading-relaxed text-base-content"><code id="coolify-yaml-output" data-coolify-config-target="output"></code></pre>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>

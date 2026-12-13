@@ -1,0 +1,26 @@
+Functional Source License, Version 1.1, Apache 2.0 Future License (FSL-1.1-Apache-2.0)
+
+Copyright (c) 2026 Synapside
+
+1. Grant of License
+Subject to the terms and conditions of this License, Licensor hereby grants to You a worldwide, non-exclusive, no-charge, royalty-free copyright and patent license to use, reproduce, prepare Derivative Works of, publicly display, publicly perform, sublicense, and distribute the Software, and to exercise any and all other rights in the Software, except as restricted by Section 2 (Limitations).
+
+2. Limitations
+You may NOT use, reproduce, modify, display, perform, sublicense, or distribute the Software or any Derivative Works to provide a Competing Product or Service to third parties.
+
+"Competing Product or Service" means any software, hosted service, SaaS, managed service, cloud service, or commercial offering that:
+(a) competes with Synapside Guard or any product or service offered by Licensor; or
+(b) provides substantially similar functionality to the Software (including, without limitation, Layer 7 WAF/IPS, traffic telemetry control planes, or proxy bouncer management) as a hosted, managed, or resold offering to third parties.
+
+For the avoidance of doubt, You MAY:
+- Use, modify, and self-host the Software for Your own internal business or personal purposes (including protecting Your own websites, APIs, and applications, or applications You host for Your agency clients where the Software itself is not resold as a standalone security/WAF product).
+- Contribute modifications back to Licensor.
+
+3. Future License (Change Date)
+On the second anniversary of the date We first make each specific version of the Software publicly available under this License (the "Change Date"), Licensor hereby grants to You a license to that specific version of the Software under the terms of the Apache License, Version 2.0 (available at https://www.apache.org/licenses/LICENSE-2.0).
+
+4. Trademarks
+This License does not grant permission to use the trade names, trademarks, service marks, or product names of Licensor, except as required for reasonable and customary use in describing the origin of the Software.
+
+5. Disclaimer of Warranty & Limitation of Liability
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, AND NONINFRINGEMENT. IN NO EVENT SHALL THE LICENSOR OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES, OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT, OR OTHERWISE, ARISING FROM, OUT OF, OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.

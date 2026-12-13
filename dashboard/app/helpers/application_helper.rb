@@ -1,0 +1,179 @@
+module ApplicationHelper
+  SECTION_META = {
+    "dashboard" => { group: "Monitoring & Analytics", title: "Overview", path_slug: "~/guard/overview", subtitle: "24h telemetry & active edge enforcement" },
+    "traffic"   => { group: "Monitoring & Analytics", title: "Traffic Events", path_slug: "~/guard/telemetry", subtitle: "LGPD-sanitized L7 telemetry windows" },
+    "decisions" => { group: "Protection & Policy", title: "Decisions & Bans", path_slug: "~/guard/decisions", subtitle: "Manual & automated L7 blocks" },
+    "rules"     => { group: "Protection & Policy", title: "Detection Rules", path_slug: "~/guard/rules-matrix", subtitle: "Layer 1, Bot defense & Scoped burst policies" },
+    "allowlist" => { group: "Protection & Policy", title: "Allowlist Barrier", path_slug: "~/guard/allowlist", subtitle: "System & tenant safety exemptions" },
+    "agents"    => { group: "Infrastructure & Ops", title: "Edge Agents", path_slug: "~/guard/edge-nodes", subtitle: "Traefik / Coolify bouncers & YAML config" },
+    "alerts"    => { group: "Infrastructure & Ops", title: "Real-Time Alerts", path_slug: "~/guard/alert-dispatch", subtitle: "Webhook & chat notification channels" }
+  }.freeze
+
+  SPARK_HEIGHTS = %w[h-1 h-1.5 h-2 h-2.5 h-3 h-3.5 h-4 h-5 h-6].freeze
+
+  # Generates 12 deterministic Tailwind height classes for Stackwise-style segmented bar sparklines (zero inline styles).
+  def sparkline_bar_classes(value, seed: 1)
+    val = value.to_i
+    return Array.new(11, "h-1") + [ val > 0 ? "h-2.5" : "h-1" ] if val <= 0
+
+    (0...12).map do |i|
+      if i == 11
+        val > 100 ? "h-6" : (val > 10 ? "h-5" : "h-3.5")
+      else
+        wave = ((i * 3 + seed * 5 + (val % 7)) % 7) + 1
+        SPARK_HEIGHTS[wave]
+      end
+    end
+  end
+
+  RULE_TITLES = {
+    "bad_url_probe"        => "Malicious URL Probe Scanner",
+    "bad_user_agent"       => "Offensive User-Agent Signature",
+    "burst_404_scanner"    => "404 Directory Enumeration Burst",
+    "auth_bruteforce"      => "Authentication Brute-Force (401/403)",
+    "high_rate_ip"         => "High-Rate IP Flood (L7 DDoS)",
+    "layer2_subnet_24"     => "Layer 2 Distributed /24 Subnet Flood",
+    "ai_scraper"           => "AI Crawler & Scraper Governance",
+    "good_bots_protection" => "Verified Good Bots & Webhooks Shield"
+  }.freeze
+
+  def current_section_meta
+    SECTION_META.fetch(controller_name, { group: "Control Plane", title: controller_name.titleize, subtitle: "" })
+  end
+
+  ACCENT_THEMES = %w[green purple blue].freeze
+
+  def active_theme
+    cookies[:guard_theme] == "light" ? "light" : "dark"
+  end
+
+  def active_accent
+    val = cookies[:guard_accent].to_s
+    ACCENT_THEMES.include?(val) ? val : "green"
+  end
+
+  def format_timestamp(raw)
+    return "Never" if raw.blank?
+    t = Time.zone ? Time.zone.parse(raw.to_s) : Time.parse(raw.to_s)
+    return "Never" if t.nil? || t.year <= 1971
+    t.strftime("%b %d, %H:%M:%S")
+  rescue ArgumentError, TypeError
+    raw.to_s
+  end
+
+  def format_relative_time(raw)
+    return nil if raw.blank?
+    t = Time.parse(raw.to_s)
+    return nil if t.year <= 1971
+    diff = (Time.now - t).to_i
+    if diff < 0
+      in_sec = diff.abs
+      return "in #{in_sec}s" if in_sec < 60
+      return "in #{in_sec / 60}m" if in_sec < 3600
+      return "in #{in_sec / 3600}h" if in_sec < 86_400
+      "in #{in_sec / 86_400}d"
+    elsif diff < 60
+      "#{diff}s ago"
+    elsif diff < 3600
+      "#{diff / 60}m ago"
+    elsif diff < 86_400
+      "#{diff / 3600}h ago"
+    else
+      "#{diff / 86_400}d ago"
+    end
+  rescue ArgumentError, TypeError
+    nil
+  end
+
+  def format_duration_human(seconds)
+    sec = seconds.to_i
+    return "Permanent" if sec <= 0
+    return "#{sec}s" if sec < 60
+    return "#{sec / 60}m" if sec < 3600 && (sec % 60).zero?
+    return "#{sec / 3600}h" if sec < 86_400 && (sec % 3600).zero?
+    if sec < 3600
+      "#{sec / 60}m #{sec % 60}s"
+    else
+      "#{sec / 3600}h #{(sec % 3600) / 60}m"
+    end
+  end
+
+  def http_method_badge_class(method)
+    case method.to_s.upcase
+    when "GET"    then "badge-info badge-soft"
+    when "POST"   then "badge-primary badge-soft"
+    when "PUT", "PATCH" then "badge-warning badge-soft"
+    when "DELETE" then "badge-error badge-soft"
+    else "badge-ghost"
+    end
+  end
+
+  def http_status_badge_class(status)
+    code = status.to_i
+    if code >= 500
+      "badge-error badge-soft"
+    elsif code == 403 || code == 429 || code == 401
+      "badge-warning badge-soft"
+    elsif code >= 400
+      "badge-ghost"
+    elsif code >= 200 && code < 300
+      "badge-success badge-soft"
+    else
+      "badge-outline"
+    end
+  end
+
+  def rule_human_title(rule)
+    key = rule["rule_key"].to_s
+    RULE_TITLES[key] || key.tr("_-", " ").titleize
+  end
+
+  def rule_category(rule)
+    return "custom" if rule["is_custom"]
+    key = rule["rule_key"].to_s
+    return "bots" if %w[good_bots_protection ai_scraper].include?(key)
+    "core"
+  end
+
+  def rule_category_badge(rule)
+    case rule_category(rule)
+    when "custom" then [ "Custom Route", "badge-secondary badge-soft" ]
+    when "bots"   then [ "Bot & AI", "badge-accent badge-soft" ]
+    else
+      if rule["rule_key"].to_s.include?("layer2")
+        [ "Layer 2 SQL", "badge-info badge-soft" ]
+      else
+        [ "Layer 1 Core", "badge-primary badge-soft" ]
+      end
+    end
+  end
+
+  def alert_provider_badge_class(channel_type)
+    case channel_type.to_s.downcase
+    when "discord"  then "badge-primary badge-soft"
+    when "telegram" then "badge-info badge-soft"
+    when "slack"    then "badge-secondary badge-soft"
+    else "badge-neutral badge-soft"
+    end
+  end
+
+  def operator_initials(email)
+    str = email.to_s.strip
+    return "OP" if str.empty?
+    local = str.split("@").first.to_s
+    parts = local.split(/[._-]/).reject(&:empty?)
+    if parts.size >= 2
+      "#{parts[0][0]}#{parts[1][0]}".upcase
+    else
+      local[0, 2].upcase
+    end
+  end
+
+  def mask_operator_email(email)
+    str = email.to_s.strip
+    return "operator" if str.empty?
+    local, domain = str.split("@", 2)
+    return str if domain.blank? || local.length <= 2
+    "#{local[0, 2]}***@#{domain}"
+  end
+end

@@ -1,0 +1,193 @@
+<% content_for :title, "Traffic Events — Synapside Guard" %>
+
+<div class="space-y-5">
+  <!-- Header & Verdict Filter Pills -->
+  <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+    <div>
+      <div class="flex flex-wrap items-center gap-2.5">
+        <h1 class="text-2xl font-bold tracking-tight">Traffic Events</h1>
+        <span class="px-2.5 py-0.5 rounded bg-primary/15 border border-primary/30 text-primary font-mono text-sm font-semibold">LGPD::SANITIZED</span>
+      </div>
+      <p class="text-sm font-mono text-base-content/75 mt-1">// Aggregated 5s L7 telemetry batches — zero query strings, bodies, or auth headers</p>
+    </div>
+
+    <nav aria-label="Traffic verdict filter" class="tabs tabs-box bg-base-100 border border-base-300 p-1">
+      <%= link_to "All Windows",
+            traffic_path(ip: params[:ip].presence, host: params[:host].presence),
+            class: "tab font-mono text-sm font-medium #{params[:blocked] != '1' ? 'tab-active text-primary' : ''}",
+            aria: { current: (params[:blocked] != "1" ? "page" : nil) } %>
+      <%= link_to "Blocked Only",
+            traffic_path(ip: params[:ip].presence, host: params[:host].presence, blocked: "1"),
+            class: "tab font-mono text-sm font-medium #{params[:blocked] == '1' ? 'tab-active text-secondary' : ''}",
+            aria: { current: (params[:blocked] == "1" ? "page" : nil) } %>
+    </nav>
+  </div>
+
+  <!-- Tactical Filter Command Card -->
+  <div class="cyber-card p-4 sm:p-5">
+    <%= form_with url: traffic_path, method: :get, data: { turbo_frame: "traffic_table" }, class: "grid grid-cols-1 sm:grid-cols-12 gap-3 items-end" do |f| %>
+      <div class="sm:col-span-4">
+        <label for="filter_ip" class="label text-sm font-mono uppercase tracking-wider text-base-content/75 pb-1">Client IP</label>
+        <%= f.text_field :ip, id: "filter_ip", value: params[:ip], placeholder: "203.0.113.77", class: "input w-full font-mono bg-base-200/70 text-sm" %>
+      </div>
+
+      <div class="sm:col-span-4">
+        <label for="filter_host" class="label text-sm font-mono uppercase tracking-wider text-base-content/75 pb-1">Target Host</label>
+        <%= f.text_field :host, id: "filter_host", value: params[:host], placeholder: "app.example.com", class: "input w-full font-mono bg-base-200/70 text-sm" %>
+      </div>
+
+      <div class="sm:col-span-2 flex items-center h-10">
+        <label class="label cursor-pointer gap-2 text-sm font-mono">
+          <%= f.check_box :blocked, { checked: params[:blocked] == "1", class: "toggle toggle-sm toggle-primary" }, "1", "0" %>
+          <span>Dropped</span>
+        </label>
+      </div>
+
+      <div class="sm:col-span-2 flex items-center gap-2">
+        <%= f.submit "Execute", class: "btn btn-primary flex-1 neon-glow font-mono text-sm" %>
+        <% if params[:ip].present? || params[:host].present? || params[:blocked] == "1" %>
+          <%= link_to "Clear", traffic_path, class: "btn btn-ghost font-mono text-sm" %>
+        <% end %>
+      </div>
+    <% end %>
+  </div>
+
+  <%= turbo_frame_tag "traffic_table" do %>
+    <%
+      total_windows = @events.size
+      total_reqs_in_view = @events.sum { |e| e["req_count"].to_i }
+      blocked_windows = @events.count { |e| e["blocked"] }
+      avg_latency = total_windows > 0 ? (@events.sum { |e| e["avg_dur_ms"].to_i } / total_windows.to_f).round(1) : 0
+    %>
+
+    <div class="space-y-4">
+      <!-- Stackwise Bar-Sparkline Summary Strip -->
+      <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div class="cyber-card p-4 flex flex-col justify-between gap-3">
+          <div>
+            <div class="text-sm text-base-content/75">Telemetry windows</div>
+            <div class="text-3xl font-bold tabular-nums mt-0.5"><%= number_with_delimiter(total_windows) %></div>
+          </div>
+          <div class="grid grid-cols-12 items-end gap-1 h-4" aria-hidden="true">
+            <% sparkline_bar_classes(total_windows, seed: 2).each_with_index do |h_cls, idx| %>
+              <span class="w-full rounded-[2px] <%= h_cls %> <%= idx == 11 ? 'bg-primary neon-glow' : 'bg-base-300' %>"></span>
+            <% end %>
+          </div>
+        </div>
+
+        <div class="cyber-card p-4 flex flex-col justify-between gap-3">
+          <div>
+            <div class="text-sm text-base-content/75">Aggregated requests</div>
+            <div class="text-3xl font-bold tabular-nums mt-0.5"><%= number_with_delimiter(total_reqs_in_view) %></div>
+          </div>
+          <div class="grid grid-cols-12 items-end gap-1 h-4" aria-hidden="true">
+            <% sparkline_bar_classes(total_reqs_in_view, seed: 4).each_with_index do |h_cls, idx| %>
+              <span class="w-full rounded-[2px] <%= h_cls %> <%= idx == 11 ? 'bg-accent neon-glow' : 'bg-base-300' %>"></span>
+            <% end %>
+          </div>
+        </div>
+
+        <div class="cyber-card p-4 flex flex-col justify-between gap-3">
+          <div>
+            <div class="text-sm text-base-content/75">Blocked windows</div>
+            <div class="text-3xl font-bold text-secondary tabular-nums mt-0.5"><%= number_with_delimiter(blocked_windows) %></div>
+          </div>
+          <div class="grid grid-cols-12 items-end gap-1 h-4" aria-hidden="true">
+            <% sparkline_bar_classes(blocked_windows, seed: 6).each_with_index do |h_cls, idx| %>
+              <span class="w-full rounded-[2px] <%= h_cls %> <%= idx == 11 ? 'bg-secondary neon-glow' : 'bg-base-300' %>"></span>
+            <% end %>
+          </div>
+        </div>
+
+        <div class="cyber-card p-4 flex flex-col justify-between gap-3">
+          <div>
+            <div class="text-sm text-base-content/75">Mean latency</div>
+            <div class="text-3xl font-bold tabular-nums mt-0.5"><%= avg_latency %><span class="text-sm font-mono text-base-content/70 ml-1">ms</span></div>
+          </div>
+          <div class="grid grid-cols-12 items-end gap-1 h-4" aria-hidden="true">
+            <% sparkline_bar_classes(avg_latency.to_i + 1, seed: 1).each_with_index do |h_cls, idx| %>
+              <span class="w-full rounded-[2px] <%= h_cls %> <%= idx == 11 ? 'bg-primary neon-glow' : 'bg-base-300' %>"></span>
+            <% end %>
+          </div>
+        </div>
+      </div>
+
+      <!-- Events Stream Card -->
+      <div class="cyber-card overflow-hidden">
+        <% if @events.empty? %>
+          <div class="py-12 px-6 text-center space-y-2">
+            <div class="text-base font-semibold text-base-content/90">No telemetry packets matching active filter</div>
+            <p class="text-sm font-mono text-base-content/75 max-w-md mx-auto">Verify filter query or confirm Edge Agents are flushing batches to POST /v1/events.</p>
+            <% if params[:ip].present? || params[:host].present? || params[:blocked] == "1" %>
+              <div class="pt-2">
+                <%= link_to "Reset filter", traffic_path, data: { turbo_frame: "_top" }, class: "btn btn-sm bg-base-200 border border-base-300 font-mono" %>
+              </div>
+            <% end %>
+          </div>
+        <% else %>
+          <div tabindex="0" role="region" aria-label="Aggregated Traffic Events" class="overflow-x-auto">
+            <table class="table">
+              <thead>
+                <tr class="border-b border-base-300 bg-base-200/50 font-mono text-sm uppercase text-base-content/75">
+                  <th>Timestamp</th>
+                  <th>Source IP</th>
+                  <th>Host</th>
+                  <th>Payload Signature</th>
+                  <th>Status</th>
+                  <th class="text-right">Count</th>
+                  <th class="text-right">Latency</th>
+                  <th>Verdict</th>
+                  <th class="text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody>
+                <% @events.each do |ev| %>
+                  <tr class="hover:bg-base-200/45 border-b border-base-300/60">
+                    <td class="text-sm text-base-content/75 whitespace-nowrap font-mono"><%= format_timestamp(ev["window_start"]) %></td>
+                    <th scope="row" class="font-mono text-sm font-semibold whitespace-nowrap">
+                      <%= link_to ev["client_ip"], traffic_path(ip: ev["client_ip"], blocked: params[:blocked]), class: "text-primary hover:underline", title: "Filter by this IP" %>
+                    </th>
+                    <td class="font-mono text-sm whitespace-nowrap">
+                      <% if ev["host"].present? %>
+                        <%= link_to ev["host"], traffic_path(host: ev["host"], blocked: params[:blocked]), class: "hover:text-primary" %>
+                      <% else %>
+                        <span class="text-base-content/70">—</span>
+                      <% end %>
+                    </td>
+                    <td class="max-w-xs">
+                      <div class="flex items-center gap-1.5">
+                        <span class="badge <%= http_method_badge_class(ev["method"]) %> font-mono"><%= ev["method"] %></span>
+                        <span class="font-mono text-sm truncate" title="<%= ev["path"] %>"><%= ev["path"] %></span>
+                      </div>
+                      <% if ev["user_agent"].present? %>
+                        <div class="text-sm text-base-content/70 font-mono truncate mt-0.5" title="<%= ev["user_agent"] %>">
+                          ua://<%= ev["user_agent"] %>
+                        </div>
+                      <% end %>
+                    </td>
+                    <td><span class="badge <%= http_status_badge_class(ev["status_code"]) %> font-mono"><%= ev["status_code"] %></span></td>
+                    <td class="text-right font-mono text-sm font-semibold tabular-nums"><%= number_with_delimiter(ev["req_count"].to_i) %></td>
+                    <td class="text-right font-mono text-sm tabular-nums text-base-content/80"><%= ev["avg_dur_ms"] %>ms</td>
+                    <td>
+                      <% if ev["blocked"] %>
+                        <span class="badge badge-secondary badge-soft font-mono">DROP</span>
+                      <% else %>
+                        <span class="badge badge-success badge-soft font-mono">PASS</span>
+                      <% end %>
+                    </td>
+                    <td class="text-right whitespace-nowrap">
+                      <%= link_to "Ban IP",
+                            decisions_path(open: "new", target_type: "ip", target_value: ev["client_ip"]),
+                            data: { turbo_frame: "_top" },
+                            class: "btn btn-sm bg-base-200 hover:border-primary/60 border border-base-300 font-mono" %>
+                    </td>
+                  </tr>
+                <% end %>
+              </tbody>
+            </table>
+          </div>
+        <% end %>
+      </div>
+    </div>
+  <% end %>
+</div>
