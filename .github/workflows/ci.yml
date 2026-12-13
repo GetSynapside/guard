@@ -56,6 +56,15 @@ jobs:
           ruby-version: "3.4"
           bundler-cache: true
           working-directory: dashboard
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: dashboard/package-lock.json
+      - name: Build Tailwind CSS
+        run: |
+          npm ci
+          npm run build:css
       - name: Run Rails tests
         env:
           RAILS_ENV: test
