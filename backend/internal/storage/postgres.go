@@ -171,7 +171,10 @@ func (s *Store) BootstrapSelfHosted(ctx context.Context, bootstrapAgentKey strin
 		_, err := s.Pool.Exec(ctx, `
 			INSERT INTO rules (tenant_id, rule_key, description, enabled, dry_run, threshold, window_sec, ban_duration_sec, status_code, config_json)
 			VALUES ($1::uuid, $2, $3, TRUE, $4, $5, $6, $7, $8, $9::jsonb)
-			ON CONFLICT (tenant_id, rule_key) DO NOTHING
+			ON CONFLICT (tenant_id, rule_key) DO UPDATE
+			SET description = EXCLUDED.description
+			WHERE rules.is_custom = FALSE
+			  AND rules.description IS DISTINCT FROM EXCLUDED.description
 		`, tenantID, r.key, r.desc, r.dryRun, r.threshold, r.windowSec, r.banDuration, r.statusCode, r.configJSON)
 		if err != nil {
 			return "", fmt.Errorf("seed rule %s: %w", r.key, err)

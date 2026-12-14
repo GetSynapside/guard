@@ -201,7 +201,7 @@
             <% search_blob = [
                  rule_human_title(rule),
                  rule["rule_key"],
-                 rule["description"],
+                 rule_human_description(rule),
                  Array(cfg["hosts"]).join(" "),
                  Array(cfg["path_prefixes"]).join(" "),
                  cat_label
@@ -282,8 +282,9 @@
                 </div>
               </div>
 
-              <% if rule["description"].present? %>
-                <p class="text-sm text-base-content/85 leading-relaxed"><%= rule["description"] %></p>
+              <% desc_text = rule_human_description(rule) %>
+              <% if desc_text.present? %>
+                <p class="text-sm text-base-content/85 leading-relaxed"><%= desc_text %></p>
               <% end %>
 
               <!-- Summary Telemetry Chips -->

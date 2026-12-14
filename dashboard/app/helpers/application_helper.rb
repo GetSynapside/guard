@@ -37,6 +37,17 @@ module ApplicationHelper
     "good_bots_protection" => "Verified Good Bots & Webhooks Shield"
   }.freeze
 
+  RULE_DESCRIPTIONS = {
+    "burst_404_scanner"    => "Detects rapid 404 scanning bursts per IP",
+    "auth_bruteforce"      => "Protects authentication endpoints against brute-force attacks",
+    "high_rate_ip"         => "Global per-IP request rate limit within the time window",
+    "bad_user_agent"       => "Blocks known malicious scanner and exploit user-agent signatures",
+    "bad_url_probe"        => "Blocks high-confidence exploit probes (/.env, /.git/, path traversal, JNDI)",
+    "layer2_subnet_24"     => "Periodic /24 subnet SQL aggregation for low-and-slow attacks (Layer 2)",
+    "good_bots_protection" => "Protects verified Googlebot, Bingbot, Stripe, and GitHub bots (FCrDNS + official CIDRs) from auto-bans",
+    "ai_scraper"           => "Governs AI crawlers and scrapers (GPTBot, ClaudeBot, Bytespider, CCBot, Amazonbot, PerplexityBot)"
+  }.freeze
+
   def current_section_meta
     SECTION_META.fetch(controller_name, { group: "Control Plane", title: controller_name.titleize, subtitle: "" })
   end
@@ -126,6 +137,11 @@ module ApplicationHelper
   def rule_human_title(rule)
     key = rule["rule_key"].to_s
     RULE_TITLES[key] || key.tr("_-", " ").titleize
+  end
+
+  def rule_human_description(rule)
+    return rule["description"].to_s if rule["is_custom"]
+    RULE_DESCRIPTIONS[rule["rule_key"].to_s] || rule["description"].to_s
   end
 
   def rule_category(rule)
