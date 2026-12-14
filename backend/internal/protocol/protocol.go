@@ -73,43 +73,57 @@ type OverviewStats struct {
 	ActiveBans      int64          `json:"active_bans"`
 	DryRunHits      int64          `json:"dry_run_hits"`
 	ActiveAgents    int64          `json:"active_agents"`
+	GeoIPEnabled    bool           `json:"geoip_enabled"`
 	TopBlockedIPs   []TopCounter   `json:"top_blocked_ips"`
+	TopCountries    []TopCounter   `json:"top_countries,omitempty"`
 	TopPaths        []TopCounter   `json:"top_paths"`
 	RecentDecisions []DecisionItem `json:"recent_decisions"`
 }
 
 type TopCounter struct {
-	Key   string `json:"key"`
-	Count int64  `json:"count"`
+	Key          string `json:"key"`
+	Count        int64  `json:"count"`
+	CountryCode  string `json:"country_code,omitempty"`
+	ASN          uint32 `json:"asn,omitempty"`
+	ASOrg        string `json:"as_org,omitempty"`
+	IsDatacenter bool   `json:"is_datacenter,omitempty"`
 }
 
 type TrafficEventRow struct {
-	WindowStart time.Time `json:"window_start"`
-	AgentID     string    `json:"agent_id"`
-	ClientIP    string    `json:"client_ip"`
-	Host        string    `json:"host"`
-	Method      string    `json:"method"`
-	Path        string    `json:"path"`
-	UserAgent   string    `json:"user_agent"`
-	StatusCode  int       `json:"status_code"`
-	ReqCount    int       `json:"req_count"`
-	AvgDurMs    int       `json:"avg_dur_ms"`
-	Blocked     bool      `json:"blocked"`
+	WindowStart  time.Time `json:"window_start"`
+	AgentID      string    `json:"agent_id"`
+	ClientIP     string    `json:"client_ip"`
+	CountryCode  string    `json:"country_code,omitempty"`
+	ASN          uint32    `json:"asn,omitempty"`
+	ASOrg        string    `json:"as_org,omitempty"`
+	IsDatacenter bool      `json:"is_datacenter,omitempty"`
+	Host         string    `json:"host"`
+	Method       string    `json:"method"`
+	Path         string    `json:"path"`
+	UserAgent    string    `json:"user_agent"`
+	StatusCode   int       `json:"status_code"`
+	ReqCount     int       `json:"req_count"`
+	AvgDurMs     int       `json:"avg_dur_ms"`
+	Blocked      bool      `json:"blocked"`
 }
 
 type DecisionItem struct {
-	ID          int64      `json:"id"`
-	RevisionID  int64      `json:"revision_id"`
-	Scope       string     `json:"scope"`
-	TargetType  string     `json:"target_type"`
-	TargetValue string     `json:"target_value"`
-	Action      string     `json:"action"`
-	StatusCode  int        `json:"status_code"`
-	Reason      string     `json:"reason"`
-	DryRun      bool       `json:"dry_run"`
-	ExpiresAt   *time.Time `json:"expires_at"`
-	CreatedAt   time.Time  `json:"created_at"`
-	UpdatedAt   time.Time  `json:"updated_at"`
+	ID           int64      `json:"id"`
+	RevisionID   int64      `json:"revision_id"`
+	Scope        string     `json:"scope"`
+	TargetType   string     `json:"target_type"`
+	TargetValue  string     `json:"target_value"`
+	CountryCode  string     `json:"country_code,omitempty"`
+	ASN          uint32     `json:"asn,omitempty"`
+	ASOrg        string     `json:"as_org,omitempty"`
+	IsDatacenter bool       `json:"is_datacenter,omitempty"`
+	Action       string     `json:"action"`
+	StatusCode   int        `json:"status_code"`
+	Reason       string     `json:"reason"`
+	DryRun       bool       `json:"dry_run"`
+	ExpiresAt    *time.Time `json:"expires_at"`
+	CreatedAt    time.Time  `json:"created_at"`
+	UpdatedAt    time.Time  `json:"updated_at"`
 }
 
 type CreateDecisionRequest struct {
@@ -131,6 +145,7 @@ type RuleConfig struct {
 	LocalBurstWindowSec int      `json:"local_burst_window_sec,omitempty"`
 	ActionMode          string   `json:"action_mode,omitempty"` // "ban", "rate_limit", "dry_run"
 	Bots                []string `json:"bots,omitempty"`
+	DatacenterRigor     float64  `json:"datacenter_rigor,omitempty"` // (0, 1.0]; e.g. 0.5 = 2x stricter threshold for datacenter ASNs
 }
 
 type RuleItem struct {

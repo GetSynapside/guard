@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/getSynapside/guard/backend/internal/analyzer"
+	"github.com/getSynapside/guard/backend/internal/geoip"
 	"github.com/getSynapside/guard/backend/internal/metrics"
 	"github.com/getSynapside/guard/backend/internal/protocol"
 	"github.com/getSynapside/guard/backend/internal/storage"
@@ -32,6 +33,7 @@ type Pipeline struct {
 
 	engine   *analyzer.Engine
 	writer   EventWriter
+	geoip    geoip.Provider
 	recorder metrics.Recorder
 	logger   *slog.Logger
 
@@ -47,8 +49,16 @@ func NewPipeline(engine *analyzer.Engine, writer EventWriter, recorder metrics.R
 		persistCh:  make(chan storage.EventRecord, 8192),
 		engine:     engine,
 		writer:     writer,
+		geoip:      geoip.NoopProvider{},
 		recorder:   recorder,
 		logger:     logger,
+	}
+}
+
+// SetGeoIP attaches a GeoIP/ASN lookup provider to enrich persisted events.
+func (p *Pipeline) SetGeoIP(provider geoip.Provider) {
+	if provider != nil {
+		p.geoip = provider
 	}
 }
 
@@ -143,6 +153,21 @@ func (p *Pipeline) runBatchWriter(ctx context.Context) {
 		if len(buf) == 0 || p.writer == nil {
 			buf = buf[:0]
 			return
+		}
+		if p.geoip != nil {
+			cache := make(map[netip.Addr]geoip.Info, 64)
+			for i := range buf {
+				ip := buf[i].ClientIP
+				info, ok := cache[ip]
+				if !ok {
+					info = p.geoip.Lookup(ip)
+					cache[ip] = info
+				}
+				buf[i].CountryCode = info.CountryCode
+				buf[i].ASN = int32(info.ASN)
+				buf[i].ASOrg = info.ASOrg
+				buf[i].IsDatacenter = info.IsDatacenter
+			}
 		}
 		if err := p.writer.CopyEvents(flushCtx, buf, p.recorder); err != nil {
 			p.logger.Error("batch copy failed", "rows", len(buf), "err", err)

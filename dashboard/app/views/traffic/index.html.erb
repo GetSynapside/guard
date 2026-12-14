@@ -146,6 +146,7 @@
                     <td class="text-sm text-base-content/75 whitespace-nowrap font-mono"><%= format_timestamp(ev["window_start"]) %></td>
                     <th scope="row" class="font-mono text-sm font-semibold whitespace-nowrap">
                       <%= link_to ev["client_ip"], traffic_path(ip: ev["client_ip"], blocked: params[:blocked]), class: "text-primary hover:underline", title: "Filter by this IP" %>
+                      <%= geoip_badge(ev) %>
                     </th>
                     <td class="font-mono text-sm whitespace-nowrap">
                       <% if ev["host"].present? %>

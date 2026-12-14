@@ -14,18 +14,22 @@ import (
 
 // EventRecord is a single row ready for pgx.CopyFrom into traffic_events.
 type EventRecord struct {
-	WindowStart time.Time
-	TenantID    string
-	AgentID     string
-	ClientIP    netip.Addr
-	Host        string
-	Method      string
-	Path        string
-	UserAgent   string
-	StatusCode  int16
-	ReqCount    int32
-	AvgDurMs    int32
-	Blocked     bool
+	WindowStart  time.Time
+	TenantID     string
+	AgentID      string
+	ClientIP     netip.Addr
+	CountryCode  string
+	ASN          int32
+	ASOrg        string
+	IsDatacenter bool
+	Host         string
+	Method       string
+	Path         string
+	UserAgent    string
+	StatusCode   int16
+	ReqCount     int32
+	AvgDurMs     int32
+	Blocked      bool
 }
 
 // CopyEvents bulk-inserts aggregated telemetry rows using PostgreSQL binary COPY.
@@ -39,6 +43,7 @@ func (s *Store) CopyEvents(ctx context.Context, rows []EventRecord, rec metrics.
 		pgx.Identifier{"traffic_events"},
 		[]string{
 			"window_start", "tenant_id", "agent_id", "client_ip",
+			"country_code", "asn", "as_org", "is_datacenter",
 			"host", "method", "path", "user_agent",
 			"status_code", "req_count", "avg_dur_ms", "blocked",
 		},
@@ -46,6 +51,7 @@ func (s *Store) CopyEvents(ctx context.Context, rows []EventRecord, rec metrics.
 			r := rows[i]
 			return []any{
 				r.WindowStart, r.TenantID, r.AgentID, r.ClientIP,
+				r.CountryCode, r.ASN, r.ASOrg, r.IsDatacenter,
 				r.Host, r.Method, r.Path, r.UserAgent,
 				r.StatusCode, r.ReqCount, r.AvgDurMs, r.Blocked,
 			}, nil
@@ -65,6 +71,7 @@ func (s *Store) GetOverview(ctx context.Context, tenantID string) (*protocol.Ove
 	since := time.Now().UTC().Add(-24 * time.Hour)
 	stats := &protocol.OverviewStats{
 		TopBlockedIPs:   []protocol.TopCounter{},
+		TopCountries:    []protocol.TopCounter{},
 		TopPaths:        []protocol.TopCounter{},
 		RecentDecisions: []protocol.DecisionItem{},
 	}
@@ -135,6 +142,25 @@ func (s *Store) GetOverview(ctx context.Context, tenantID string) (*protocol.Ove
 		}
 	}
 
+	countryRows, err := s.Pool.Query(ctx, `
+		SELECT country_code, SUM(req_count) AS total
+		FROM traffic_events
+		WHERE tenant_id = $1::uuid AND window_start >= $2 AND blocked = TRUE AND country_code <> ''
+		GROUP BY country_code
+		ORDER BY total DESC
+		LIMIT 5
+	`, tenantID, since)
+	if err == nil {
+		defer countryRows.Close()
+		for countryRows.Next() {
+			var tc protocol.TopCounter
+			if err := countryRows.Scan(&tc.Key, &tc.Count); err == nil {
+				tc.CountryCode = tc.Key
+				stats.TopCountries = append(stats.TopCountries, tc)
+			}
+		}
+	}
+
 	recent, err := s.ListDecisions(ctx, tenantID, 8)
 	if err == nil {
 		stats.RecentDecisions = recent
@@ -174,7 +200,9 @@ func (s *Store) ListTrafficEvents(ctx context.Context, tenantID, ipFilter, hostF
 
 	args = append(args, limit)
 	query := fmt.Sprintf(`
-		SELECT window_start, agent_id::text, host(client_ip), host, method, path,
+		SELECT window_start, agent_id::text, host(client_ip),
+		       country_code, asn, as_org, is_datacenter,
+		       host, method, path,
 		       user_agent, status_code, req_count, avg_dur_ms, blocked
 		FROM traffic_events
 		WHERE %s
@@ -191,11 +219,17 @@ func (s *Store) ListTrafficEvents(ctx context.Context, tenantID, ipFilter, hostF
 	out := make([]protocol.TrafficEventRow, 0, limit)
 	for rows.Next() {
 		var r protocol.TrafficEventRow
+		var asn int32
 		if err := rows.Scan(
-			&r.WindowStart, &r.AgentID, &r.ClientIP, &r.Host, &r.Method,
+			&r.WindowStart, &r.AgentID, &r.ClientIP,
+			&r.CountryCode, &asn, &r.ASOrg, &r.IsDatacenter,
+			&r.Host, &r.Method,
 			&r.Path, &r.UserAgent, &r.StatusCode, &r.ReqCount, &r.AvgDurMs, &r.Blocked,
 		); err != nil {
 			return nil, err
+		}
+		if asn > 0 {
+			r.ASN = uint32(asn)
 		}
 		out = append(out, r)
 	}

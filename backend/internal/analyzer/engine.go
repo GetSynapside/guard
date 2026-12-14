@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"math"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/getSynapside/guard/backend/internal/decisions"
+	"github.com/getSynapside/guard/backend/internal/geoip"
 	"github.com/getSynapside/guard/backend/internal/metrics"
 	"github.com/getSynapside/guard/backend/internal/protocol"
 )
@@ -46,12 +48,14 @@ type cachedRules struct {
 
 // Engine evaluates Layer-1 real-time rules against incoming aggregated batches.
 type Engine struct {
-	store       *ShardedWindowStore
-	emitter     BanEmitter
-	loadRules   RuleLoader
-	botVerifier GoodBotVerifier
-	recorder    metrics.Recorder
-	logger      *slog.Logger
+	store          *ShardedWindowStore
+	emitter        BanEmitter
+	loadRules      RuleLoader
+	botVerifier    GoodBotVerifier
+	geoip          geoip.Provider
+	defaultDCRigor float64
+	recorder       metrics.Recorder
+	logger         *slog.Logger
 
 	mu        sync.RWMutex
 	ruleCache map[string]cachedRules
@@ -62,18 +66,30 @@ func NewEngine(emitter BanEmitter, loadRules RuleLoader, recorder metrics.Record
 		recorder = metrics.NoopRecorder{}
 	}
 	return &Engine{
-		store:     NewShardedWindowStore(),
-		emitter:   emitter,
-		loadRules: loadRules,
-		recorder:  recorder,
-		logger:    logger,
-		ruleCache: make(map[string]cachedRules),
+		store:          NewShardedWindowStore(),
+		emitter:        emitter,
+		loadRules:      loadRules,
+		geoip:          geoip.NoopProvider{},
+		defaultDCRigor: 0.5,
+		recorder:       recorder,
+		logger:         logger,
+		ruleCache:      make(map[string]cachedRules),
 	}
 }
 
 // SetBotVerifier attaches an anti-spoofing Good Bot verifier to the Layer-1 engine.
 func (e *Engine) SetBotVerifier(v GoodBotVerifier) {
 	e.botVerifier = v
+}
+
+// SetGeoIP attaches a GeoIP/ASN provider and default datacenter rigor multiplier (e.g. 0.5 = 2x stricter).
+func (e *Engine) SetGeoIP(provider geoip.Provider, defaultDCRigor float64) {
+	if provider != nil {
+		e.geoip = provider
+	}
+	if defaultDCRigor > 0 && defaultDCRigor <= 1.0 {
+		e.defaultDCRigor = defaultDCRigor
+	}
 }
 
 // StartEvictionLoop periodically purges expired in-memory windows.
@@ -110,6 +126,7 @@ func (e *Engine) AnalyzeBatch(ctx context.Context, tenantID string, batch protoc
 	if gbp, ok := rules["good_bots_protection"]; ok {
 		goodBotsProtected = gbp.Enabled
 	}
+	ipGeoCache := make(map[string]geoip.Info, len(batch.Events))
 
 	for _, ev := range batch.Events {
 		if ev.IP == "" {
@@ -122,11 +139,12 @@ func (e *Engine) AnalyzeBatch(ctx context.Context, tenantID string, batch protoc
 
 		if ev.RuleHint == "bad_url_probe" {
 			if r, ok := rules["bad_url_probe"]; ok && r.Enabled && matchesRuleScope(ev, r.Config) {
-				if r.Threshold <= 1 || count >= r.Threshold {
+				eff := e.effectiveThreshold(ev.IP, r, ipGeoCache)
+				if eff <= 1 || count >= eff {
 					e.trigger(ctx, tenantID, ev.IP, ev.UA, r, goodBotsProtected)
 				} else {
 					snap := e.store.Record(scopeKey(tenantID, r.RuleKey, ev.IP), ev.Path, ev.Status, count, false, ruleWindow(r), now)
-					if snap.TotalReqs >= r.Threshold {
+					if snap.TotalReqs >= eff {
 						e.trigger(ctx, tenantID, ev.IP, ev.UA, r, goodBotsProtected)
 					}
 				}
@@ -145,7 +163,7 @@ func (e *Engine) AnalyzeBatch(ctx context.Context, tenantID string, batch protoc
 					continue
 				}
 				snap := e.store.Record(scopeKey(tenantID, cr.RuleKey, ev.IP), ev.Path, ev.Status, count, false, ruleWindow(cr), now)
-				if snap.TotalReqs >= cr.Threshold {
+				if snap.TotalReqs >= e.effectiveThreshold(ev.IP, cr, ipGeoCache) {
 					e.trigger(ctx, tenantID, ev.IP, ev.UA, cr, goodBotsProtected)
 					triggered = true
 					break
@@ -154,7 +172,7 @@ func (e *Engine) AnalyzeBatch(ctx context.Context, tenantID string, batch protoc
 			if !triggered {
 				if r, ok := rules["high_rate_ip"]; ok && r.Enabled && matchesRuleScope(ev, r.Config) {
 					snap := e.store.Record(scopeKey(tenantID, r.RuleKey, ev.IP), ev.Path, ev.Status, count, false, ruleWindow(r), now)
-					if snap.TotalReqs >= r.Threshold {
+					if snap.TotalReqs >= e.effectiveThreshold(ev.IP, r, ipGeoCache) {
 						e.trigger(ctx, tenantID, ev.IP, ev.UA, r, goodBotsProtected)
 					}
 				}
@@ -182,7 +200,7 @@ func (e *Engine) AnalyzeBatch(ctx context.Context, tenantID string, batch protoc
 				// Do NOT short-circuit: a shadow AI rule must never mask enforced auth/rate/404 rules.
 			} else if actionMode == "rate_limit" {
 				snap := e.store.Record(scopeKey(tenantID, r.RuleKey, ev.IP), ev.Path, ev.Status, count, false, ruleWindow(r), now)
-				if snap.TotalReqs >= r.Threshold {
+				if snap.TotalReqs >= e.effectiveThreshold(ev.IP, r, ipGeoCache) {
 					rlRule := r
 					rlRule.StatusCode = 429
 					e.trigger(ctx, tenantID, ev.IP, ev.UA, rlRule, goodBotsProtected)
@@ -210,7 +228,7 @@ func (e *Engine) AnalyzeBatch(ctx context.Context, tenantID string, batch protoc
 			case "404_burst":
 				if ev.Status == 404 {
 					snap := e.store.Record(scopeKey(tenantID, cr.RuleKey, ev.IP), ev.Path, ev.Status, count, false, ruleWindow(cr), now)
-					if snap.Status404 >= cr.Threshold {
+					if snap.Status404 >= e.effectiveThreshold(ev.IP, cr, ipGeoCache) {
 						e.trigger(ctx, tenantID, ev.IP, ev.UA, cr, goodBotsProtected)
 						triggered = true
 					}
@@ -219,14 +237,14 @@ func (e *Engine) AnalyzeBatch(ctx context.Context, tenantID string, batch protoc
 				isAuth := len(cr.Config.PathPrefixes) > 0 || isAuthPath(ev.Path)
 				if isAuth && (ev.Status == 401 || ev.Status == 403) {
 					snap := e.store.Record(scopeKey(tenantID, cr.RuleKey, ev.IP), ev.Path, ev.Status, count, true, ruleWindow(cr), now)
-					if snap.AuthFails >= cr.Threshold {
+					if snap.AuthFails >= e.effectiveThreshold(ev.IP, cr, ipGeoCache) {
 						e.trigger(ctx, tenantID, ev.IP, ev.UA, cr, goodBotsProtected)
 						triggered = true
 					}
 				}
 			default: // "rate"
 				snap := e.store.Record(scopeKey(tenantID, cr.RuleKey, ev.IP), ev.Path, ev.Status, count, false, ruleWindow(cr), now)
-				if snap.TotalReqs >= cr.Threshold {
+				if snap.TotalReqs >= e.effectiveThreshold(ev.IP, cr, ipGeoCache) {
 					e.trigger(ctx, tenantID, ev.IP, ev.UA, cr, goodBotsProtected)
 					triggered = true
 				}
@@ -243,7 +261,7 @@ func (e *Engine) AnalyzeBatch(ctx context.Context, tenantID string, batch protoc
 		// 3. Burst 404 Scanner
 		if r, ok := rules["burst_404_scanner"]; ok && r.Enabled && ev.Status == 404 && matchesRuleScope(ev, r.Config) {
 			snap := e.store.Record(scopeKey(tenantID, r.RuleKey, ev.IP), ev.Path, ev.Status, count, false, ruleWindow(r), now)
-			if snap.Status404 >= r.Threshold {
+			if snap.Status404 >= e.effectiveThreshold(ev.IP, r, ipGeoCache) {
 				e.trigger(ctx, tenantID, ev.IP, ev.UA, r, goodBotsProtected)
 				continue
 			}
@@ -254,7 +272,7 @@ func (e *Engine) AnalyzeBatch(ctx context.Context, tenantID string, batch protoc
 			isAuth := len(r.Config.PathPrefixes) > 0 || isAuthPath(ev.Path)
 			if isAuth {
 				snap := e.store.Record(scopeKey(tenantID, r.RuleKey, ev.IP), ev.Path, ev.Status, count, true, ruleWindow(r), now)
-				if snap.AuthFails >= r.Threshold {
+				if snap.AuthFails >= e.effectiveThreshold(ev.IP, r, ipGeoCache) {
 					e.trigger(ctx, tenantID, ev.IP, ev.UA, r, goodBotsProtected)
 					continue
 				}
@@ -264,7 +282,7 @@ func (e *Engine) AnalyzeBatch(ctx context.Context, tenantID string, batch protoc
 		// 5. High Request Rate per IP (respects exclude_path_prefixes like /assets/)
 		if r, ok := rules["high_rate_ip"]; ok && r.Enabled && matchesRuleScope(ev, r.Config) {
 			snap := e.store.Record(scopeKey(tenantID, r.RuleKey, ev.IP), ev.Path, ev.Status, count, false, ruleWindow(r), now)
-			if snap.TotalReqs >= r.Threshold {
+			if snap.TotalReqs >= e.effectiveThreshold(ev.IP, r, ipGeoCache) {
 				e.trigger(ctx, tenantID, ev.IP, ev.UA, r, goodBotsProtected)
 				continue
 			}
@@ -346,6 +364,32 @@ func ruleWindow(r protocol.RuleItem) time.Duration {
 		return 60 * time.Second
 	}
 	return time.Duration(r.WindowSec) * time.Second
+}
+
+func (e *Engine) effectiveThreshold(ip string, rule protocol.RuleItem, cache map[string]geoip.Info) int {
+	if rule.Threshold <= 1 || e.geoip == nil {
+		return rule.Threshold
+	}
+	info, ok := cache[ip]
+	if !ok {
+		info = e.geoip.LookupString(ip)
+		cache[ip] = info
+	}
+	if !info.IsDatacenter {
+		return rule.Threshold
+	}
+	factor := rule.Config.DatacenterRigor
+	if factor <= 0 {
+		factor = e.defaultDCRigor
+	}
+	if factor <= 0 || factor >= 1.0 {
+		return rule.Threshold
+	}
+	eff := int(math.Ceil(float64(rule.Threshold) * factor))
+	if eff < 1 {
+		return 1
+	}
+	return eff
 }
 
 func ruleSpecificity(cfg protocol.RuleConfig) int {

@@ -404,6 +404,19 @@
                         <label for="<%= field_prefix %>_local_burst_window_sec" class="label text-sm pb-1 text-base-content/85">Burst Window (s)</label>
                         <%= f.number_field :local_burst_window_sec, id: "#{field_prefix}_local_burst_window_sec", value: (cfg["local_burst_window_sec"].to_i > 0 ? cfg["local_burst_window_sec"].to_i : 5), min: 1, class: "input w-full font-mono bg-base-100 text-sm" %>
                       </div>
+                      <div>
+                        <label for="<%= field_prefix %>_datacenter_rigor" class="label text-sm pb-1 text-base-content/85">Datacenter ASN Rigor</label>
+                        <%= f.select :datacenter_rigor,
+                              [
+                                ["Default (0.5x = 2x stricter)", ""],
+                                ["0.5x (2x stricter)", "0.5"],
+                                ["0.25x (4x stricter)", "0.25"],
+                                ["1.0x (Disabled)", "1.0"]
+                              ],
+                              { selected: (cfg["datacenter_rigor"].to_f > 0 ? cfg["datacenter_rigor"].to_s : "") },
+                              id: "#{field_prefix}_datacenter_rigor",
+                              class: "select w-full font-mono bg-base-100 text-sm" %>
+                      </div>
                     </div>
                   <% end %>
 

@@ -7,3 +7,6 @@ var InitSQL string
 
 //go:embed 002_p1_rules_alerts.sql
 var P1SQL string
+
+//go:embed 003_p2_geoip_asn.sql
+var P2GeoIPSQL string

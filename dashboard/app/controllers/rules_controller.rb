@@ -79,6 +79,10 @@ class RulesController < ApplicationController
       cfg[:action_mode] = mode
     end
     cfg[:bots] = parse_csv_list(params[:bots]) if params.key?(:bots)
+    if params[:datacenter_rigor].present?
+      rigor = params[:datacenter_rigor].to_f
+      cfg[:datacenter_rigor] = rigor if rigor > 0.0 && rigor <= 1.0
+    end
     cfg
   end
 

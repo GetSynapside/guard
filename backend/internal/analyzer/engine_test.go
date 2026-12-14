@@ -9,8 +9,10 @@ import (
 	"time"
 
 	"github.com/getSynapside/guard/backend/internal/decisions"
+	"github.com/getSynapside/guard/backend/internal/geoip"
 	"github.com/getSynapside/guard/backend/internal/metrics"
 	"github.com/getSynapside/guard/backend/internal/protocol"
+	"net/netip"
 )
 
 type fakeDecisionRepo struct {
@@ -326,5 +328,63 @@ func TestWindowEvictionRespectsLongRuleWindow(t *testing.T) {
 	snapAfter := store.Record("t1|auth|203.0.113.9", "/login", 401, 1, true, 10*time.Minute, base.Add(11*time.Minute))
 	if snapAfter.AuthFails != 1 {
 		t.Fatalf("expected fresh window after expiry, got %d", snapAfter.AuthFails)
+	}
+}
+
+type stubGeoIP struct {
+	data map[string]geoip.Info
+}
+
+func (s stubGeoIP) Lookup(ip netip.Addr) geoip.Info {
+	return s.data[ip.String()]
+}
+
+func (s stubGeoIP) LookupString(rawIP string) geoip.Info {
+	return s.data[rawIP]
+}
+
+func (s stubGeoIP) Status() geoip.Status {
+	return geoip.Status{CountryDBLoaded: true, ASNDBLoaded: true}
+}
+
+func TestDatacenterAdaptiveRigor(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	repo := &fakeDecisionRepo{allowlisted: map[string]bool{}}
+	decSvc := decisions.NewService(repo, logger)
+
+	rules := []protocol.RuleItem{
+		{
+			RuleKey:        "auth_bruteforce",
+			Enabled:        true,
+			Threshold:      10,
+			WindowSec:      60,
+			BanDurationSec: 3600,
+			StatusCode:     429,
+		},
+	}
+
+	engine := NewEngine(decSvc, func(context.Context, string) ([]protocol.RuleItem, error) {
+		return rules, nil
+	}, metrics.NoopRecorder{}, logger)
+
+	engine.SetGeoIP(stubGeoIP{
+		data: map[string]geoip.Info{
+			"198.51.100.10": {CountryCode: "DE", ASN: 24940, ASOrg: "Hetzner Online GmbH", IsDatacenter: true},
+			"198.51.100.20": {CountryCode: "BR", ASN: 28573, ASOrg: "Claro NXT", IsDatacenter: false},
+		},
+	}, 0.5)
+
+	ctx := context.Background()
+	engine.AnalyzeBatch(ctx, "tenant-1", protocol.EventBatch{
+		Events: []protocol.AggregatedEvent{
+			// Datacenter IP with 5 auth fails: 10 * 0.5 = 5 -> MUST trigger ban
+			{IP: "198.51.100.10", Method: "POST", Path: "/login", Status: 401, Count: 5},
+			// Residential IP with 5 auth fails: threshold remains 10 -> MUST NOT trigger ban
+			{IP: "198.51.100.20", Method: "POST", Path: "/login", Status: 401, Count: 5},
+		},
+	})
+
+	if len(repo.bans) != 1 || repo.bans[0].TargetValue != "198.51.100.10" {
+		t.Fatalf("expected only datacenter IP 198.51.100.10 to be banned at 5 fails, got %+v", repo.bans)
 	}
 }

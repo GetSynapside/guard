@@ -192,4 +192,27 @@ module ApplicationHelper
     return str if domain.blank? || local.length <= 2
     "#{local[0, 2]}***@#{domain}"
   end
+
+  def geoip_badge(record)
+    return nil unless record.is_a?(Hash)
+    cc = record["country_code"].to_s.strip
+    asn = record["asn"].to_i
+    org = record["as_org"].to_s.strip
+    dc = record["is_datacenter"] == true
+    return nil if cc.empty? && asn <= 0 && !dc
+
+    parts = []
+    if cc.present?
+      parts << tag.span(cc, class: "px-1.5 py-0.5 rounded bg-base-200 border border-base-300 text-base-content/80 font-mono text-xs")
+    end
+    if asn > 0
+      label = org.present? ? "AS#{asn} · #{truncate(org, length: 22)}" : "AS#{asn}"
+      parts << tag.span(label, class: "font-mono text-xs text-base-content/70", title: (org.present? ? "AS#{asn} #{org}" : "AS#{asn}"))
+    end
+    if dc
+      parts << tag.span("DC", class: "px-1.5 py-0.5 rounded bg-warning/15 border border-warning/40 text-warning font-mono text-xs font-semibold", title: "Datacenter / Cloud ASN (adaptive rigor)")
+    end
+
+    tag.div(safe_join(parts, " "), class: "flex flex-wrap items-center gap-1 mt-1 font-normal")
+  end
 end

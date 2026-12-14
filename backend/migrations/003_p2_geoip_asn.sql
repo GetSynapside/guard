@@ -1,0 +1,6 @@
+-- Synapside Guard — P2 Migration (GeoIP / ASN Enrichment)
+
+ALTER TABLE traffic_events ADD COLUMN IF NOT EXISTS country_code TEXT NOT NULL DEFAULT '';
+ALTER TABLE traffic_events ADD COLUMN IF NOT EXISTS asn INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE traffic_events ADD COLUMN IF NOT EXISTS as_org TEXT NOT NULL DEFAULT '';
+ALTER TABLE traffic_events ADD COLUMN IF NOT EXISTS is_datacenter BOOLEAN NOT NULL DEFAULT FALSE;

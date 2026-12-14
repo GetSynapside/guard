@@ -32,6 +32,10 @@ type Config struct {
 	GlobalMinTenants        int
 	GoodBotsRefreshEnabled  bool
 	GoodBotsRefreshInterval time.Duration
+	GeoIPCountryDBPath      string
+	GeoIPASNDBPath          string
+	GeoIPDatacenterASNs     []uint32
+	GeoIPDatacenterRigor    float64
 	KMSMasterKey            []byte
 }
 
@@ -147,6 +151,11 @@ func Load(logger *slog.Logger) (*Config, error) {
 	}
 	goodBotsInterval := parseDurationEnv("GOOD_BOTS_REFRESH_INTERVAL", 6*time.Hour, 15*time.Minute, 7*24*time.Hour)
 
+	geoipCountryPath := strings.TrimSpace(os.Getenv("GEOIP_COUNTRY_DB_PATH"))
+	geoipASNPath := strings.TrimSpace(os.Getenv("GEOIP_ASN_DB_PATH"))
+	geoipDCASNs := parseUint32ListEnv("GEOIP_DATACENTER_ASNS")
+	geoipDCRigor := parseFloatEnv("GEOIP_DATACENTER_RIGOR", 0.5, 0.1, 1.0)
+
 	return &Config{
 		AppMode:           mode,
 		ListenAddr:        listenAddr,
@@ -171,6 +180,10 @@ func Load(logger *slog.Logger) (*Config, error) {
 		GlobalMinTenants:        globalMinTenants,
 		GoodBotsRefreshEnabled:  goodBotsRefresh,
 		GoodBotsRefreshInterval: goodBotsInterval,
+		GeoIPCountryDBPath:      geoipCountryPath,
+		GeoIPASNDBPath:          geoipASNPath,
+		GeoIPDatacenterASNs:     geoipDCASNs,
+		GeoIPDatacenterRigor:    geoipDCRigor,
 		KMSMasterKey:            masterKey,
 	}, nil
 }
@@ -191,6 +204,34 @@ func parseDurationEnv(key string, def, minVal, maxVal time.Duration) time.Durati
 		}
 	}
 	return def
+}
+
+func parseFloatEnv(key string, def, minVal, maxVal float64) float64 {
+	if raw := strings.TrimSpace(os.Getenv(key)); raw != "" {
+		if f, err := strconv.ParseFloat(raw, 64); err == nil && f >= minVal && f <= maxVal {
+			return f
+		}
+	}
+	return def
+}
+
+func parseUint32ListEnv(key string) []uint32 {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return nil
+	}
+	parts := strings.Split(raw, ",")
+	out := make([]uint32, 0, len(parts))
+	for _, p := range parts {
+		p = strings.TrimSpace(strings.TrimPrefix(strings.ToUpper(p), "AS"))
+		if p == "" {
+			continue
+		}
+		if v, err := strconv.ParseUint(p, 10, 32); err == nil && v > 0 {
+			out = append(out, uint32(v))
+		}
+	}
+	return out
 }
 
 func randomHex(numBytes int) (string, error) {

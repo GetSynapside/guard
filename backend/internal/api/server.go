@@ -20,6 +20,7 @@ import (
 	"github.com/getSynapside/guard/backend/internal/analyzer"
 	"github.com/getSynapside/guard/backend/internal/auth"
 	"github.com/getSynapside/guard/backend/internal/decisions"
+	"github.com/getSynapside/guard/backend/internal/geoip"
 	"github.com/getSynapside/guard/backend/internal/ingest"
 	"github.com/getSynapside/guard/backend/internal/metrics"
 	"github.com/getSynapside/guard/backend/internal/protocol"
@@ -76,6 +77,7 @@ type Server struct {
 	pipeline        *ingest.Pipeline
 	decisionsSvc    *decisions.Service
 	engine          *analyzer.Engine
+	geoip           geoip.Provider
 	recorder        metrics.Recorder
 	logger          *slog.Logger
 	defaultTenantID string
@@ -111,6 +113,7 @@ func NewServer(
 		pipeline:        pipeline,
 		decisionsSvc:    decisionsSvc,
 		engine:          engine,
+		geoip:           geoip.NoopProvider{},
 		recorder:        recorder,
 		logger:          logger,
 		defaultTenantID: defaultTenantID,
@@ -124,6 +127,13 @@ func NewServer(
 func (s *Server) SetAlertManager(store AlertManagerStore, notifier *alerts.Notifier) {
 	s.alertStore = store
 	s.alertNotifier = notifier
+}
+
+// SetGeoIP attaches a GeoIP/ASN lookup provider for Admin API enrichment.
+func (s *Server) SetGeoIP(provider geoip.Provider) {
+	if provider != nil {
+		s.geoip = provider
+	}
 }
 
 func (s *Server) Handler() http.Handler {
@@ -312,6 +322,7 @@ func (s *Server) handleAdminOverview(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to load overview")
 		return
 	}
+	s.enrichOverview(stats)
 	writeJSON(w, http.StatusOK, stats)
 }
 
@@ -326,6 +337,7 @@ func (s *Server) handleAdminEvents(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to load events")
 		return
 	}
+	s.enrichEvents(rows)
 	writeJSON(w, http.StatusOK, map[string]any{"events": rows})
 }
 
@@ -337,6 +349,7 @@ func (s *Server) handleAdminListDecisions(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusInternalServerError, "failed to load decisions")
 		return
 	}
+	s.enrichDecisions(items)
 	writeJSON(w, http.StatusOK, map[string]any{"decisions": items})
 }
 
@@ -797,4 +810,73 @@ func writeJSON(w http.ResponseWriter, status int, payload any) {
 
 func writeError(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, map[string]string{"error": msg})
+}
+
+func (s *Server) enrichOverview(stats *protocol.OverviewStats) {
+	if stats == nil || s.geoip == nil {
+		return
+	}
+	st := s.geoip.Status()
+	stats.GeoIPEnabled = st.CountryDBLoaded || st.ASNDBLoaded
+	if !stats.GeoIPEnabled {
+		return
+	}
+	for i := range stats.TopBlockedIPs {
+		info := s.geoip.LookupString(stats.TopBlockedIPs[i].Key)
+		stats.TopBlockedIPs[i].CountryCode = info.CountryCode
+		stats.TopBlockedIPs[i].ASN = info.ASN
+		stats.TopBlockedIPs[i].ASOrg = info.ASOrg
+		stats.TopBlockedIPs[i].IsDatacenter = info.IsDatacenter
+	}
+	s.enrichDecisions(stats.RecentDecisions)
+}
+
+func (s *Server) enrichEvents(rows []protocol.TrafficEventRow) {
+	if s.geoip == nil {
+		return
+	}
+	st := s.geoip.Status()
+	if !st.CountryDBLoaded && !st.ASNDBLoaded {
+		return
+	}
+	cache := make(map[string]geoip.Info, 32)
+	for i := range rows {
+		if rows[i].CountryCode != "" || rows[i].ASN != 0 {
+			continue
+		}
+		info, ok := cache[rows[i].ClientIP]
+		if !ok {
+			info = s.geoip.LookupString(rows[i].ClientIP)
+			cache[rows[i].ClientIP] = info
+		}
+		rows[i].CountryCode = info.CountryCode
+		rows[i].ASN = info.ASN
+		rows[i].ASOrg = info.ASOrg
+		rows[i].IsDatacenter = info.IsDatacenter
+	}
+}
+
+func (s *Server) enrichDecisions(items []protocol.DecisionItem) {
+	if s.geoip == nil {
+		return
+	}
+	st := s.geoip.Status()
+	if !st.CountryDBLoaded && !st.ASNDBLoaded {
+		return
+	}
+	cache := make(map[string]geoip.Info, 32)
+	for i := range items {
+		if items[i].TargetType != "ip" {
+			continue
+		}
+		info, ok := cache[items[i].TargetValue]
+		if !ok {
+			info = s.geoip.LookupString(items[i].TargetValue)
+			cache[items[i].TargetValue] = info
+		}
+		items[i].CountryCode = info.CountryCode
+		items[i].ASN = info.ASN
+		items[i].ASOrg = info.ASOrg
+		items[i].IsDatacenter = info.IsDatacenter
+	}
 }

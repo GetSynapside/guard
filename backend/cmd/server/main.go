@@ -17,6 +17,7 @@ import (
 	"github.com/getSynapside/guard/backend/internal/botverify"
 	"github.com/getSynapside/guard/backend/internal/config"
 	"github.com/getSynapside/guard/backend/internal/decisions"
+	"github.com/getSynapside/guard/backend/internal/geoip"
 	"github.com/getSynapside/guard/backend/internal/ingest"
 	"github.com/getSynapside/guard/backend/internal/metrics"
 	"github.com/getSynapside/guard/backend/internal/storage"
@@ -86,12 +87,16 @@ func main() {
 	decisionsSvc.SetNotifier(alertNotifier)
 	go alertNotifier.Run(ctx)
 
+	geoipSvc := geoip.NewService(cfg.GeoIPCountryDBPath, cfg.GeoIPASNDBPath, cfg.GeoIPDatacenterASNs, logger)
+	defer geoipSvc.Close()
+
 	botVerifier := botverify.NewVerifier(logger)
 	if cfg.GoodBotsRefreshEnabled {
 		go botVerifier.StartRefreshLoop(ctx, cfg.GoodBotsRefreshInterval)
 	}
 	engine := analyzer.NewEngine(decisionsSvc, store.ListRules, rec, logger)
 	engine.SetBotVerifier(botVerifier)
+	engine.SetGeoIP(geoipSvc, cfg.GeoIPDatacenterRigor)
 	go engine.StartEvictionLoop(ctx)
 
 	var slowAnalyzer analyzer.SlowAnalyzer = analyzer.NoopSlowAnalyzer{}
@@ -108,11 +113,13 @@ func main() {
 	go slowAnalyzer.Run(ctx)
 
 	pipeline := ingest.NewPipeline(engine, store, rec, logger)
+	pipeline.SetGeoIP(geoipSvc)
 	pipeline.Start(ctx)
 
 	authenticator := auth.NewAuthenticator(cfg.AdminAPIKey, store.LookupAgentByHash)
 	srv := api.NewServer(store, authenticator, pipeline, decisionsSvc, engine, rec, logger, defaultTenantID, cfg.MaxDecompressed)
 	srv.SetAlertManager(alertStore, alertNotifier)
+	srv.SetGeoIP(geoipSvc)
 
 	httpServer := &http.Server{
 		Addr:              cfg.ListenAddr,
