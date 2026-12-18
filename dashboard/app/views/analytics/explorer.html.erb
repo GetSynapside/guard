@@ -1,0 +1,230 @@
+<% content_for :title, "Analytics — Forensic Explorer & Data Purge — Synapside Guard" %>
+
+<%
+  ex = @explorer || {}
+  events = Array(ex["events"])
+  total_count = ex["total_count"].to_i
+  limit = (@limit || 50).to_i
+  offset = (@offset || 0).to_i
+  has_prev = offset > 0
+  has_next = (offset + limit) < total_count
+  purge_open = params[:purge_open] == "1"
+%>
+
+<div class="space-y-5">
+  <%= render "analytics/nav_and_filters", active_tab: :explorer, facets: ex["facets"] %>
+
+  <!-- Quick Investigation Presets -->
+  <div class="flex flex-wrap items-center gap-2 text-xs font-mono">
+    <span class="text-base-content/60">Quick hunts:</span>
+    <%= link_to "404 Dir Scans", analytics_explorer_path(range: @filters[:range] || "24h", status_codes: "404"), class: "badge badge-outline hover:badge-warning" %>
+    <%= link_to "Auth Brute-Force", analytics_explorer_path(range: @filters[:range] || "24h", status_codes: "401,403"), class: "badge badge-outline hover:badge-error" %>
+    <%= link_to "Datacenter Drops", analytics_explorer_path(range: @filters[:range] || "24h", datacenter: "true", blocked: "true"), class: "badge badge-outline hover:badge-secondary" %>
+    <%= link_to "Exploit Scanners", analytics_explorer_path(range: @filters[:range] || "24h", ua_category: "scanner"), class: "badge badge-outline hover:badge-error" %>
+    <%= link_to "AI Crawlers", analytics_explorer_path(range: @filters[:range] || "24h", ua_category: "ai_crawler"), class: "badge badge-outline hover:badge-accent" %>
+    <%= link_to "Slow 5xx (>500ms)", analytics_explorer_path(range: @filters[:range] || "24h", status_class: "5xx", min_latency_ms: 500), class: "badge badge-outline hover:badge-error" %>
+  </div>
+
+  <!-- Forensic IP Dossier Target (loaded inline via Turbo Frame when clicking any IP) -->
+  <%= turbo_frame_tag "ip_dossier_frame" do %><% end %>
+
+  <!-- Results Table -->
+  <div class="cyber-card overflow-hidden">
+    <div class="px-5 py-3.5 border-b border-base-300 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+      <div class="font-mono text-sm">
+        <span class="font-bold text-base-content tabular-nums"><%= number_with_delimiter(total_count) %></span>
+        <span class="text-base-content/70">matching telemetry windows</span>
+        <% if total_count > 0 %>
+          <span class="text-base-content/55 ml-1">(showing <%= offset + 1 %>–<%= [offset + events.size, total_count].min %>)</span>
+        <% end %>
+      </div>
+
+      <div class="flex items-center gap-2 font-mono text-xs">
+        <span class="text-base-content/65">Sort:</span>
+        <% [["time_desc", "Newest"], ["count_desc", "Volume"], ["latency_desc", "Latency"], ["status_desc", "Status"]].each do |k, lbl| %>
+          <%= link_to lbl, analytics_explorer_path(@filters.merge(sort: k, offset: 0)),
+                class: "px-2 py-1 rounded border #{(@filters[:sort] || 'time_desc') == k ? 'bg-primary text-primary-content border-primary' : 'bg-base-200 border-base-300'}" %>
+        <% end %>
+      </div>
+    </div>
+
+    <% if events.empty? %>
+      <div class="py-12 px-6 text-center space-y-2">
+        <div class="text-base font-semibold">No records match the current filters</div>
+        <p class="text-sm font-mono text-base-content/65">Try widening the date range or clearing one or more active filter chips.</p>
+      </div>
+    <% else %>
+      <div class="overflow-x-auto">
+        <table class="table table-sm">
+          <thead>
+            <tr class="bg-base-200/50 font-mono text-xs uppercase text-base-content/70">
+              <th>Timestamp</th>
+              <th>Source IP</th>
+              <th>Host</th>
+              <th>Method / Path / UA</th>
+              <th>Status</th>
+              <th>Rule / Cause</th>
+              <th class="text-right">Reqs</th>
+              <th class="text-right">Latency</th>
+              <th>Verdict</th>
+              <th class="text-right">Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            <% events.each do |ev| %>
+              <tr class="hover:bg-base-200/45 border-b border-base-300/60">
+                <td class="font-mono text-xs text-base-content/75 whitespace-nowrap"><%= format_timestamp(ev["window_start"]) %></td>
+                <td class="font-mono text-xs whitespace-nowrap">
+                  <%= link_to ev["client_ip"], analytics_ip_path(ip: ev["client_ip"], range: @filters[:range] || "7d"),
+                        data: { turbo_frame: "ip_dossier_frame" },
+                        class: "text-primary font-semibold hover:underline",
+                        title: "Open forensic IP dossier" %>
+                  <%= geoip_badge(ev) %>
+                </td>
+                <td class="font-mono text-xs whitespace-nowrap">
+                  <%= link_to(ev["host"].presence || "default", analytics_explorer_path(@filters.merge(host: ev["host"])), class: "hover:text-primary") %>
+                </td>
+                <td class="max-w-xs">
+                  <div class="flex items-center gap-1.5">
+                    <span class="badge badge-xs <%= http_method_badge_class(ev['method']) %> font-mono"><%= ev["method"] %></span>
+                    <span class="font-mono text-xs truncate" title="<%= ev['path'] %>"><%= ev["path"] %></span>
+                  </div>
+                  <% if ev["user_agent"].present? %>
+                    <div class="font-mono text-[11px] text-base-content/60 truncate mt-0.5" title="<%= ev['user_agent'] %>">ua://<%= ev["user_agent"] %></div>
+                  <% end %>
+                </td>
+                <td><span class="badge badge-xs <%= http_status_badge_class(ev['status_code']) %> font-mono"><%= ev["status_code"] %></span></td>
+                <td>
+                  <% if ev["rule_hint"].present? %>
+                    <%= link_to analytics_explorer_path(@filters.merge(rule: ev["rule_hint"])), class: "badge badge-xs #{rule_reason_badge_class(ev['rule_hint'])} font-mono hover:opacity-80" do %>
+                      <%= ev["rule_hint"] %>
+                    <% end %>
+                  <% else %>
+                    <span class="text-xs font-mono text-base-content/40">—</span>
+                  <% end %>
+                </td>
+                <td class="text-right font-mono text-xs font-semibold tabular-nums"><%= number_with_delimiter(ev["req_count"].to_i) %></td>
+                <td class="text-right font-mono text-xs tabular-nums text-base-content/80"><%= ev["avg_dur_ms"] %>ms</td>
+                <td>
+                  <% if ev["blocked"] %>
+                    <span class="badge badge-xs badge-secondary badge-soft font-mono">DROP</span>
+                  <% else %>
+                    <span class="badge badge-xs badge-success badge-soft font-mono">PASS</span>
+                  <% end %>
+                </td>
+                <td class="text-right whitespace-nowrap space-x-1">
+                  <%= link_to "Ban", decisions_path(open: "new", target_type: "ip", target_value: ev["client_ip"]), class: "btn btn-xs bg-base-200 border border-base-300 font-mono hover:border-error/60" %>
+                </td>
+              </tr>
+            <% end %>
+          </tbody>
+        </table>
+      </div>
+
+      <!-- Pagination -->
+      <div class="px-5 py-3 border-t border-base-300 flex items-center justify-between font-mono text-xs">
+        <div>Page <%= (offset / limit) + 1 %> of <%= [(total_count.to_f / limit).ceil, 1].max %></div>
+        <div class="flex items-center gap-2">
+          <% if has_prev %>
+            <%= link_to "← Previous", analytics_explorer_path(@filters.merge(limit: limit, offset: [offset - limit, 0].max)), class: "btn btn-xs bg-base-200 border border-base-300" %>
+          <% end %>
+          <% if has_next %>
+            <%= link_to "Next →", analytics_explorer_path(@filters.merge(limit: limit, offset: offset + limit)), class: "btn btn-xs bg-base-200 border border-base-300" %>
+          <% end %>
+        </div>
+      </div>
+    <% end %>
+  </div>
+
+  <!-- Manual Data Retention & Purge Manager (Indefinite Storage Helper) -->
+  <details class="cyber-card border-error/30" <%= "open" if purge_open %>>
+    <summary class="px-5 py-4 cursor-pointer flex items-center justify-between gap-2 select-none">
+      <div>
+        <div class="flex items-center gap-2">
+          <span class="text-base font-semibold">Manual Data Retention &amp; Purge Manager</span>
+          <span class="badge badge-xs badge-primary badge-soft font-mono">AUTO-DELETE: OFF</span>
+        </div>
+        <p class="text-xs font-mono text-base-content/70 mt-0.5">Records are stored indefinitely until you explicitly preview and delete matching rows here.</p>
+      </div>
+      <span class="text-xs font-mono text-error">Manage Storage ▾</span>
+    </summary>
+
+    <div class="px-5 pb-5 pt-2 border-t border-base-300 space-y-4">
+      <%= form_with url: analytics_purge_path, method: :post, class: "space-y-4" do |f| %>
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <div>
+            <label for="purge_target" class="label py-0.5 text-xs font-mono uppercase text-base-content/70">Target Table</label>
+            <select id="purge_target" name="target" class="select select-sm w-full font-mono bg-base-200/70">
+              <option value="events">Traffic Events only</option>
+              <option value="decisions">Decisions / Bans only</option>
+              <option value="both">Both Events &amp; Decisions</option>
+            </select>
+          </div>
+
+          <div>
+            <label for="purge_before" class="label py-0.5 text-xs font-mono uppercase text-base-content/70">Older Than (UTC)</label>
+            <input id="purge_before" type="datetime-local" name="before" class="input input-sm w-full font-mono bg-base-200/70" />
+          </div>
+
+          <div>
+            <label for="purge_status_class" class="label py-0.5 text-xs font-mono uppercase text-base-content/70">Status Class</label>
+            <select id="purge_status_class" name="status_class" class="select select-sm w-full font-mono bg-base-200/70">
+              <option value="">Any status</option>
+              <option value="2xx">2xx (OK)</option>
+              <option value="3xx">3xx (Redirect)</option>
+              <option value="4xx">4xx (Client/Probe)</option>
+              <option value="5xx">5xx (Server Error)</option>
+            </select>
+          </div>
+
+          <div>
+            <label for="purge_status_codes" class="label py-0.5 text-xs font-mono uppercase text-base-content/70">Exact Status Codes</label>
+            <input id="purge_status_codes" type="text" name="status_codes" placeholder="200,404" class="input input-sm w-full font-mono bg-base-200/70" />
+          </div>
+
+          <div>
+            <label for="purge_hosts" class="label py-0.5 text-xs font-mono uppercase text-base-content/70">Domains (comma-sep)</label>
+            <input id="purge_hosts" type="text" name="hosts" placeholder="old.example.com" class="input input-sm w-full font-mono bg-base-200/70" />
+          </div>
+
+          <div>
+            <label for="purge_path" class="label py-0.5 text-xs font-mono uppercase text-base-content/70">Path Contains</label>
+            <input id="purge_path" type="text" name="path" placeholder="/health" class="input input-sm w-full font-mono bg-base-200/70" />
+          </div>
+
+          <div>
+            <label for="purge_ip" class="label py-0.5 text-xs font-mono uppercase text-base-content/70">IP or CIDR</label>
+            <input id="purge_ip" type="text" name="ip" placeholder="198.51.100.0/24" class="input input-sm w-full font-mono bg-base-200/70" />
+          </div>
+
+          <div>
+            <label for="purge_blocked" class="label py-0.5 text-xs font-mono uppercase text-base-content/70">Verdict</label>
+            <select id="purge_blocked" name="blocked" class="select select-sm w-full font-mono bg-base-200/70">
+              <option value="">All records</option>
+              <option value="false">Allowed only</option>
+              <option value="true">Blocked only</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-base-300/60">
+          <label class="label cursor-pointer gap-2 text-xs font-mono">
+            <input type="checkbox" name="only_expired_bans" value="1" class="checkbox checkbox-xs checkbox-primary" />
+            <span>For decisions: only delete expired bans / unbans</span>
+          </label>
+
+          <div class="flex items-center gap-2">
+            <button type="submit" name="dry_run" value="true" class="btn btn-sm bg-base-200 border border-base-300 font-mono hover:border-primary/60">
+              Preview Count (Safe)
+            </button>
+            <button type="submit" name="dry_run" value="false"
+                    data-turbo-confirm="Permanently delete all matching records from PostgreSQL? This cannot be undone."
+                    class="btn btn-sm btn-error font-mono">
+              Delete Matching Records
+            </button>
+          </div>
+        </div>
+      <% end %>
+    </div>
+  </details>
+</div>

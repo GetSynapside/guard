@@ -47,6 +47,20 @@
           </li>
 
           <li>
+            <%= link_to analytics_path,
+                  class: "flex items-center justify-between px-2.5 py-2 rounded-field text-sm font-medium transition-colors #{controller_name == 'analytics' ? 'nav-pill-active' : 'border border-transparent text-base-content/80 hover:text-base-content hover:bg-base-100/60'}",
+                  aria: { current: (controller_name == "analytics" ? "page" : nil) } do %>
+              <span class="flex items-center gap-2.5">
+                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" class="w-4 h-4 shrink-0 <%= controller_name == 'analytics' ? 'text-primary' : '' %>" aria-hidden="true">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M3 19h18M6 16v-5m4 5V8m4 8v-3m4 3V5" />
+                </svg>
+                <span>Analytics</span>
+              </span>
+              <span class="text-xs font-mono px-1.5 py-0.5 rounded bg-primary/15 text-primary font-semibold">PRO</span>
+            <% end %>
+          </li>
+
+          <li>
             <%= link_to traffic_path,
                   class: "flex items-center justify-between px-2.5 py-2 rounded-field text-sm font-medium transition-colors #{controller_name == 'traffic' ? 'nav-pill-active' : 'border border-transparent text-base-content/80 hover:text-base-content hover:bg-base-100/60'}",
                   aria: { current: (controller_name == "traffic" ? "page" : nil) } do %>

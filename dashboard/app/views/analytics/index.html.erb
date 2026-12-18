@@ -1,0 +1,228 @@
+<% content_for :title, "Analytics — Traffic & Performance — Synapside Guard" %>
+
+<%
+  s = @summary || {}
+  total = s["total_requests"].to_i
+  allowed = s["allowed_requests"].to_i
+  blocked = s["blocked_requests"].to_i
+  prev_total = s["prev_total_requests"].to_i
+  prev_blocked = s["prev_blocked_requests"].to_i
+  drop_rate = total > 0 ? ((blocked.to_f / total) * 100).round(1) : 0.0
+  ts_json = Array(s["timeseries"]).to_json
+  heatmap_json = Array(s["heatmap"]).to_json
+  status_classes = Array(s["status_classes"]).map do |row|
+    col = case row["key"]
+          when "2xx" then "success"
+          when "3xx" then "info"
+          when "4xx" then "warning"
+          when "5xx" then "error"
+          else "secondary"
+          end
+    row.merge("color" => col, "label" => row["key"].to_s.upcase)
+  end
+  methods = Array(s["methods"])
+  t_delta = delta_pct(total, prev_total)
+  b_delta = delta_pct(blocked, prev_blocked)
+%>
+
+<div class="space-y-5">
+  <%= render "analytics/nav_and_filters", active_tab: :index, facets: s["facets"] %>
+
+  <!-- Row 1: KPI Strip with Period-over-Period Deltas & Real Sparklines -->
+  <div class="grid grid-cols-2 lg:grid-cols-5 gap-4">
+    <div class="cyber-card p-4 space-y-2">
+      <div class="flex items-center justify-between text-xs font-mono text-base-content/70">
+        <span>Total Requests</span>
+        <% if t_delta %><span class="<%= t_delta >= 0 ? 'text-primary' : 'text-base-content/60' %>"><%= t_delta >= 0 ? "+#{t_delta}%" : "#{t_delta}%" %></span><% end %>
+      </div>
+      <div class="text-2xl font-bold tabular-nums"><%= number_with_delimiter(total) %></div>
+      <div class="h-8" data-controller="chart" data-chart-mode-value="sparkline" data-chart-metric-value="total" data-chart-label-value="Requests" data-chart-color-value="primary" data-chart-height-value="32" data-chart-series-value="<%= ts_json %>"></div>
+    </div>
+
+    <div class="cyber-card p-4 space-y-2">
+      <div class="flex items-center justify-between text-xs font-mono text-base-content/70">
+        <span>Blocked (<%= drop_rate %>%)</span>
+        <% if b_delta %><span class="<%= b_delta > 0 ? 'text-secondary' : 'text-base-content/60' %>"><%= b_delta >= 0 ? "+#{b_delta}%" : "#{b_delta}%" %></span><% end %>
+      </div>
+      <div class="text-2xl font-bold tabular-nums text-secondary"><%= number_with_delimiter(blocked) %></div>
+      <div class="h-8" data-controller="chart" data-chart-mode-value="sparkline" data-chart-metric-value="blocked" data-chart-label-value="Blocked" data-chart-color-value="secondary" data-chart-height-value="32" data-chart-series-value="<%= ts_json %>"></div>
+    </div>
+
+    <div class="cyber-card p-4 space-y-2">
+      <div class="text-xs font-mono text-base-content/70">Unique IPs</div>
+      <div class="text-2xl font-bold tabular-nums"><%= number_with_delimiter(s["unique_ips"].to_i) %></div>
+      <div class="text-xs font-mono text-base-content/60"><%= s["unique_hosts"].to_i %> hosts · <%= s["unique_paths"].to_i %> paths</div>
+    </div>
+
+    <div class="cyber-card p-4 space-y-2">
+      <div class="text-xs font-mono text-base-content/70">Avg Latency</div>
+      <div class="text-2xl font-bold tabular-nums text-accent"><%= s["avg_latency_ms"].to_f.round(1) %><span class="text-sm font-mono text-base-content/65 ml-1">ms</span></div>
+      <div class="h-8" data-controller="chart" data-chart-mode-value="sparkline" data-chart-metric-value="avg_dur_ms" data-chart-label-value="Latency ms" data-chart-color-value="accent" data-chart-height-value="32" data-chart-series-value="<%= ts_json %>"></div>
+    </div>
+
+    <div class="cyber-card p-4 space-y-2">
+      <div class="text-xs font-mono text-base-content/70">401/404 · 5xx</div>
+      <div class="text-2xl font-bold tabular-nums">
+        <span class="text-warning"><%= number_with_delimiter(s["probe_401_404"].to_i) %></span>
+        <span class="text-base-content/40 text-lg">/</span>
+        <span class="text-error"><%= number_with_delimiter(s["error_5xx"].to_i) %></span>
+      </div>
+      <div class="text-xs font-mono text-base-content/60">probes vs origin errors</div>
+    </div>
+  </div>
+
+  <!-- Row 2: Hero Interactive Time-Series Chart -->
+  <div class="cyber-card p-5 space-y-3"
+       data-controller="chart"
+       data-chart-mode-value="timeseries"
+       data-chart-height-value="270"
+       data-chart-zoom-url-value="<%= analytics_path(@filters.except(:from, :to, :range)) %>"
+       data-chart-series-value="<%= ts_json %>">
+    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+      <div>
+        <h2 class="text-base font-semibold">L7 Traffic Volume, Mitigation &amp; Latency</h2>
+        <p class="text-xs font-mono text-base-content/70">Drag horizontally to zoom · Click legend to toggle series · Hover for full bucket breakdown</p>
+      </div>
+      <div class="flex flex-wrap items-center gap-3 text-xs font-mono">
+        <button type="button" data-series-key="allowed" data-action="click->chart#toggleSeries" class="inline-flex items-center gap-1.5 cursor-pointer"><span class="w-2.5 h-2.5 rounded-sm bg-primary"></span>Allowed</button>
+        <button type="button" data-series-key="blocked" data-action="click->chart#toggleSeries" class="inline-flex items-center gap-1.5 cursor-pointer"><span class="w-2.5 h-2.5 rounded-sm bg-secondary"></span>Blocked</button>
+        <button type="button" data-series-key="latency" data-action="click->chart#toggleSeries" class="inline-flex items-center gap-1.5 cursor-pointer"><span class="w-3 h-0.5 bg-accent"></span>Latency</button>
+      </div>
+    </div>
+    <div class="w-full min-h-[270px]" data-chart-target="canvas"></div>
+  </div>
+
+  <!-- Row 3: Heatmap + Status & Method Donuts -->
+  <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+    <div class="lg:col-span-7 cyber-card p-5 space-y-3">
+      <div>
+        <h2 class="text-base font-semibold">Traffic Intensity Heatmap (UTC)</h2>
+        <p class="text-xs font-mono text-base-content/70">Day-of-week × hour matrix — hover any cell for volume and block rate</p>
+      </div>
+      <div data-controller="chart" data-chart-mode-value="heatmap" data-chart-series-value="<%= heatmap_json %>"></div>
+    </div>
+
+    <div class="lg:col-span-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2 gap-4">
+      <div class="cyber-card p-4 flex flex-col items-center gap-3">
+        <div class="w-full text-sm font-semibold">Status Classes</div>
+        <div data-controller="chart"
+             data-chart-mode-value="donut"
+             data-chart-label-value="Status class"
+             data-chart-height-value="150"
+             data-chart-filter-url-value="<%= analytics_path(@filters.except(:status_class)) %>"
+             data-chart-filter-param-value="status_class"
+             data-chart-series-value="<%= status_classes.to_json %>"></div>
+        <div class="w-full space-y-1 text-xs font-mono">
+          <% status_classes.each do |sc| %>
+            <div class="flex justify-between">
+              <span class="uppercase font-semibold"><%= sc["key"] %></span>
+              <span><%= number_with_delimiter(sc["total"].to_i) %> (<%= sc["share_pct"] %>%)</span>
+            </div>
+          <% end %>
+        </div>
+      </div>
+
+      <div class="cyber-card p-4 flex flex-col items-center gap-3">
+        <div class="w-full text-sm font-semibold">HTTP Methods</div>
+        <div data-controller="chart"
+             data-chart-mode-value="donut"
+             data-chart-label-value="Method"
+             data-chart-height-value="150"
+             data-chart-filter-url-value="<%= analytics_path(@filters.except(:methods)) %>"
+             data-chart-filter-param-value="methods"
+             data-chart-series-value="<%= methods.to_json %>"></div>
+        <div class="w-full space-y-1 text-xs font-mono">
+          <% methods.first(5).each do |m| %>
+            <div class="flex justify-between">
+              <span class="font-semibold"><%= m["key"] %></span>
+              <span><%= number_with_delimiter(m["total"].to_i) %> (<%= m["share_pct"] %>%)</span>
+            </div>
+          <% end %>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Row 4: Top Domains & Top Pages (click to cross-filter!) -->
+  <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+    <div class="cyber-card overflow-hidden">
+      <div class="px-5 py-4 border-b border-base-300 flex items-center justify-between">
+        <div>
+          <h2 class="text-base font-semibold">Top Domains / Hosts</h2>
+          <p class="text-xs font-mono text-base-content/70">Click any domain to cross-filter the entire Analytics Suite</p>
+        </div>
+      </div>
+      <% top_hosts = Array(s["top_hosts"]) %>
+      <% if top_hosts.empty? %>
+        <div class="py-10 text-center text-sm font-mono text-base-content/65">No host telemetry in active window</div>
+      <% else %>
+        <div class="overflow-x-auto">
+          <table class="table table-sm">
+            <thead>
+              <tr class="bg-base-200/50 font-mono text-xs uppercase text-base-content/70">
+                <th>Domain</th>
+                <th class="text-right">Total</th>
+                <th class="text-right">Blocked</th>
+                <th class="text-right">Avg ms</th>
+                <th class="text-right">Share</th>
+              </tr>
+            </thead>
+            <tbody>
+              <% top_hosts.each do |h| %>
+                <tr class="hover:bg-base-200/45">
+                  <td class="font-mono text-sm">
+                    <%= link_to h["key"], analytics_path(@filters.merge(host: h["key"])), class: "text-primary font-semibold hover:underline" %>
+                  </td>
+                  <td class="text-right font-mono tabular-nums"><%= number_with_delimiter(h["total"].to_i) %></td>
+                  <td class="text-right font-mono tabular-nums text-secondary"><%= number_with_delimiter(h["blocked"].to_i) %></td>
+                  <td class="text-right font-mono tabular-nums text-base-content/75"><%= h["avg_dur_ms"] %></td>
+                  <td class="text-right font-mono tabular-nums text-base-content/75"><%= h["share_pct"] %>%</td>
+                </tr>
+              <% end %>
+            </tbody>
+          </table>
+        </div>
+      <% end %>
+    </div>
+
+    <div class="cyber-card overflow-hidden">
+      <div class="px-5 py-4 border-b border-base-300 flex items-center justify-between">
+        <div>
+          <h2 class="text-base font-semibold">Top Pages / Endpoints</h2>
+          <p class="text-xs font-mono text-base-content/70">Click any path to filter or jump to rule creation</p>
+        </div>
+      </div>
+      <% top_paths = Array(s["top_paths"]) %>
+      <% if top_paths.empty? %>
+        <div class="py-10 text-center text-sm font-mono text-base-content/65">No path telemetry in active window</div>
+      <% else %>
+        <div class="overflow-x-auto">
+          <table class="table table-sm">
+            <thead>
+              <tr class="bg-base-200/50 font-mono text-xs uppercase text-base-content/70">
+                <th>Path</th>
+                <th class="text-right">Total</th>
+                <th class="text-right">Blocked</th>
+                <th class="text-right">Avg ms</th>
+                <th class="text-right">Share</th>
+              </tr>
+            </thead>
+            <tbody>
+              <% top_paths.each do |p| %>
+                <tr class="hover:bg-base-200/45">
+                  <td class="font-mono text-sm max-w-[260px] truncate" title="<%= p['key'] %>">
+                    <%= link_to p["key"], analytics_path(@filters.merge(path: p["key"], path_mode: "exact")), class: "hover:text-primary hover:underline" %>
+                  </td>
+                  <td class="text-right font-mono tabular-nums"><%= number_with_delimiter(p["total"].to_i) %></td>
+                  <td class="text-right font-mono tabular-nums text-secondary"><%= number_with_delimiter(p["blocked"].to_i) %></td>
+                  <td class="text-right font-mono tabular-nums text-base-content/75"><%= p["avg_dur_ms"] %></td>
+                  <td class="text-right font-mono tabular-nums text-base-content/75"><%= p["share_pct"] %>%</td>
+                </tr>
+              <% end %>
+            </tbody>
+          </table>
+        </div>
+      <% end %>
+    </div>
+  </div>
+</div>

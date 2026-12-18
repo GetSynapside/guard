@@ -7,6 +7,12 @@ Rails.application.routes.draw do
 
   resources :decisions, only: %i[index create destroy]
   get "traffic", to: "traffic#index", as: :traffic
+  get "analytics", to: "analytics#index", as: :analytics
+  get "analytics/attacks", to: "analytics#attacks", as: :analytics_attacks
+  get "analytics/explorer", to: "analytics#explorer", as: :analytics_explorer
+  get "analytics/ip/:ip", to: "analytics#ip", as: :analytics_ip, constraints: { ip: /[^\/]+/ }
+  get "analytics/export", to: "analytics#export", as: :analytics_export
+  post "analytics/purge", to: "analytics#purge", as: :analytics_purge
   resources :rules, only: %i[index create update destroy]
   resources :allowlist, only: %i[index create destroy]
   resources :agents, only: %i[index create]

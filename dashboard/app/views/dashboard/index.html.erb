@@ -6,23 +6,31 @@
     <div>
       <div class="flex flex-wrap items-center gap-2.5">
         <h1 class="text-2xl font-bold tracking-tight">Executive &amp; SOC Overview</h1>
-        <span class="px-2.5 py-0.5 rounded bg-primary/15 border border-primary/30 text-primary font-mono text-sm font-semibold">WINDOW::24H</span>
+        <span class="px-2.5 py-0.5 rounded bg-primary/15 border border-primary/30 text-primary font-mono text-sm font-semibold">WINDOW::<%= (@window || "24h").upcase %></span>
         <span class="px-2.5 py-0.5 rounded bg-base-100 border border-base-300 text-base-content/80 font-mono text-sm">ATOMIC_RAM // FAIL-OPEN</span>
         <% if @overview["geoip_enabled"] %>
           <span class="px-2.5 py-0.5 rounded bg-success/15 border border-success/30 text-success font-mono text-sm font-semibold">GEOIP::ACTIVE</span>
         <% end %>
       </div>
-      <p class="text-sm font-mono text-base-content/75 mt-1">// Consolidated L7 traffic mitigation, policy posture, fleet sync, and active threat ledger</p>
+      <p class="text-sm font-mono text-base-content/75 mt-1">// Real-time L7 traffic mitigation, policy posture, fleet sync, and active threat ledger</p>
     </div>
 
     <div class="flex flex-wrap items-center gap-2">
+      <div class="join border border-base-300 bg-base-100 rounded-field overflow-hidden" role="group" aria-label="Time window">
+        <% %w[1h 6h 24h 7d].each do |w| %>
+          <%= link_to w.upcase, root_path(window: w),
+                data: { turbo_frame: "overview_frame" },
+                class: "join-item px-2.5 h-9 inline-flex items-center font-mono text-xs font-semibold transition-colors #{(@window || '24h') == w ? 'bg-primary text-primary-content' : 'hover:bg-base-200 text-base-content/75'}" %>
+        <% end %>
+      </div>
+
       <label class="inline-flex items-center gap-2 h-9 px-3 rounded-field bg-base-100 border border-base-300 cursor-pointer font-mono text-sm">
         <span class="w-2 h-2 rounded-full bg-primary live-dot" data-auto-refresh-target="indicator" aria-hidden="true"></span>
         <span class="text-primary font-semibold">LIVE 10s</span>
         <input type="checkbox" class="toggle toggle-sm toggle-primary" checked data-action="change->auto-refresh#toggle" aria-label="Auto-refresh every 10 seconds" />
       </label>
 
-      <%= link_to root_path, data: { turbo_frame: "overview_frame" }, class: "btn btn-sm h-9 min-h-9 bg-base-100 border border-base-300 font-mono text-sm gap-1.5" do %>
+      <%= link_to root_path(window: @window || "24h"), data: { turbo_frame: "overview_frame" }, class: "btn btn-sm h-9 min-h-9 bg-base-100 border border-base-300 font-mono text-sm gap-1.5" do %>
         <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" class="w-4 h-4 text-primary" aria-hidden="true">
           <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h5M20 20v-5h-5M5.5 9A7 7 0 0118 7.5L20 9M4 15l2 1.5A7 7 0 0018.5 15" />
         </svg>
@@ -35,10 +43,18 @@
     <%
       total_reqs   = @overview["total_requests"].to_i
       blocked_reqs = @overview["blocked_requests"].to_i
+      prev_total   = @overview["prev_total_requests"].to_i
+      prev_blocked = @overview["prev_blocked_requests"].to_i
       allowed_reqs = [total_reqs - blocked_reqs, 0].max
       active_bans  = @overview["active_bans"].to_i
       dry_run_hits = @overview["dry_run_hits"].to_i
       active_agents_kpi = @overview["active_agents"].to_i
+      unique_ips_kpi = @overview["unique_ips"].to_i
+      timeseries = Array(@overview["timeseries"])
+      ts_json = timeseries.to_json
+
+      total_delta = delta_pct(total_reqs, prev_total)
+      blocked_delta = delta_pct(blocked_reqs, prev_blocked)
 
       block_rate = total_reqs > 0 ? ((blocked_reqs.to_f / total_reqs) * 100).round(1) : 0.0
       clean_rate = total_reqs > 0 ? (100.0 - block_rate).round(1) : 100.0
@@ -68,7 +84,13 @@
 
       # Recent telemetry window analytics (last 30 batches)
       sample_reqs = events.sum { |e| e["req_count"].to_i }
-      avg_latency = events.any? ? (events.sum { |e| e["avg_dur_ms"].to_i } / events.size.to_f).round(1) : 0.0
+      avg_latency = if @overview["avg_latency_ms"].to_f > 0
+                      @overview["avg_latency_ms"].to_f.round(1)
+                    elsif events.any?
+                      (events.sum { |e| e["avg_dur_ms"].to_i } / events.size.to_f).round(1)
+                    else
+                      0.0
+                    end
       ok_2xx_3xx  = events.select { |e| (200..399).cover?(e["status_code"].to_i) }.sum { |e| e["req_count"].to_i }
       probe_401_404 = events.select { |e| [401, 404].include?(e["status_code"].to_i) }.sum { |e| e["req_count"].to_i }
       waf_403_429 = events.select { |e| [403, 429].include?(e["status_code"].to_i) || e["blocked"] }.sum { |e| e["req_count"].to_i }
@@ -91,50 +113,66 @@
     %>
 
     <div class="space-y-5">
-      <!-- Row 1: 4 Signature KPI Cards with Rich Context & Segmented Neon Equalizer Bars -->
+      <!-- Row 1: 4 Signature KPI Cards with Real Interactive Hover Charts -->
       <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         <!-- KPI 1: Total Traffic -->
-        <div class="cyber-card p-5 flex flex-col justify-between gap-3.5">
+        <div class="cyber-card p-5 flex flex-col justify-between gap-3">
           <div class="space-y-1.5">
             <div class="flex items-center justify-between gap-2">
-              <span class="text-sm text-base-content/75 font-medium">Total Traffic (24h)</span>
+              <span class="text-sm text-base-content/75 font-medium">Total Traffic (<%= (@window || "24h").upcase %>)</span>
               <span class="font-mono text-sm text-primary shrink-0"><%= avg_latency %>ms avg</span>
             </div>
-            <div class="text-3xl font-bold tracking-tight tabular-nums"><%= number_with_delimiter(total_reqs) %></div>
+            <div class="flex items-baseline gap-2">
+              <span class="text-3xl font-bold tracking-tight tabular-nums"><%= number_with_delimiter(total_reqs) %></span>
+              <% if total_delta %>
+                <span class="text-xs font-mono font-semibold <%= total_delta >= 0 ? 'text-primary' : 'text-base-content/65' %>"><%= total_delta >= 0 ? "+#{total_delta}%" : "#{total_delta}%" %></span>
+              <% end %>
+            </div>
             <div class="text-sm font-mono text-base-content/75 flex items-center justify-between gap-2 pt-0.5">
               <span>Clean: <strong class="text-base-content"><%= number_with_delimiter(allowed_reqs) %></strong> (<%= clean_rate %>%)</span>
-              <%= link_to "Stream →", traffic_path, data: { turbo_frame: "_top" }, class: "text-primary hover:underline shrink-0" %>
+              <%= link_to "Analytics →", analytics_path(range: @window || "24h"), data: { turbo_frame: "_top" }, class: "text-primary hover:underline shrink-0" %>
             </div>
           </div>
-          <div class="grid grid-cols-12 items-end gap-1.5 h-5" aria-hidden="true">
-            <% sparkline_bar_classes(total_reqs, seed: 1).each_with_index do |h_cls, idx| %>
-              <span class="w-full rounded-[2px] <%= h_cls %> <%= idx == 11 ? 'bg-primary neon-glow' : 'bg-base-300' %>"></span>
-            <% end %>
-          </div>
+          <div class="h-10 w-full"
+               data-controller="chart"
+               data-chart-mode-value="sparkline"
+               data-chart-metric-value="total"
+               data-chart-label-value="Requests"
+               data-chart-color-value="primary"
+               data-chart-height-value="40"
+               data-chart-series-value="<%= ts_json %>"></div>
         </div>
 
         <!-- KPI 2: Blocked at Edge -->
-        <div class="cyber-card p-5 flex flex-col justify-between gap-3.5">
+        <div class="cyber-card p-5 flex flex-col justify-between gap-3">
           <div class="space-y-1.5">
             <div class="flex items-center justify-between gap-2">
               <span class="text-sm text-base-content/75 font-medium">Blocked at Edge</span>
               <span class="px-2 py-0.5 rounded bg-secondary/15 text-secondary font-mono text-sm font-semibold shrink-0"><%= block_rate %>% DROP</span>
             </div>
-            <div class="text-3xl font-bold tracking-tight tabular-nums text-secondary"><%= number_with_delimiter(blocked_reqs) %></div>
+            <div class="flex items-baseline gap-2">
+              <span class="text-3xl font-bold tracking-tight tabular-nums text-secondary"><%= number_with_delimiter(blocked_reqs) %></span>
+              <% if blocked_delta %>
+                <span class="text-xs font-mono font-semibold <%= blocked_delta > 0 ? 'text-secondary' : 'text-base-content/65' %>"><%= blocked_delta >= 0 ? "+#{blocked_delta}%" : "#{blocked_delta}%" %></span>
+              <% end %>
+            </div>
             <div class="text-sm font-mono text-base-content/75 flex items-center justify-between gap-2 pt-0.5">
               <span>Dropped in RAM (0ms IO)</span>
-              <%= link_to "Drops →", traffic_path(blocked: "1"), data: { turbo_frame: "_top" }, class: "text-secondary hover:underline shrink-0" %>
+              <%= link_to "Attacks →", analytics_attacks_path(range: @window || "24h"), data: { turbo_frame: "_top" }, class: "text-secondary hover:underline shrink-0" %>
             </div>
           </div>
-          <div class="grid grid-cols-12 items-end gap-1.5 h-5" aria-hidden="true">
-            <% sparkline_bar_classes(blocked_reqs, seed: 3).each_with_index do |h_cls, idx| %>
-              <span class="w-full rounded-[2px] <%= h_cls %> <%= idx == 11 ? 'bg-secondary neon-glow' : 'bg-base-300' %>"></span>
-            <% end %>
-          </div>
+          <div class="h-10 w-full"
+               data-controller="chart"
+               data-chart-mode-value="sparkline"
+               data-chart-metric-value="blocked"
+               data-chart-label-value="Blocked"
+               data-chart-color-value="secondary"
+               data-chart-height-value="40"
+               data-chart-series-value="<%= ts_json %>"></div>
         </div>
 
         <!-- KPI 3: Active Bans & Shadow Hits -->
-        <div class="cyber-card p-5 flex flex-col justify-between gap-3.5">
+        <div class="cyber-card p-5 flex flex-col justify-between gap-3">
           <div class="space-y-1.5">
             <div class="flex items-center justify-between gap-2">
               <span class="text-sm text-base-content/75 font-medium">Active Bans</span>
@@ -149,35 +187,72 @@
               <%= link_to "Ledger →", decisions_path, data: { turbo_frame: "_top" }, class: "text-primary hover:underline shrink-0" %>
             </div>
           </div>
-          <div class="grid grid-cols-12 items-end gap-1.5 h-5" aria-hidden="true">
-            <% sparkline_bar_classes(active_bans, seed: 5).each_with_index do |h_cls, idx| %>
-              <span class="w-full rounded-[2px] <%= h_cls %> <%= idx == 11 ? 'bg-primary neon-glow' : 'bg-base-300' %>"></span>
-            <% end %>
-          </div>
+          <div class="h-10 w-full"
+               data-controller="chart"
+               data-chart-mode-value="sparkline"
+               data-chart-metric-value="bans_created"
+               data-chart-label-value="Bans created"
+               data-chart-color-value="error"
+               data-chart-height-value="40"
+               data-chart-series-value="<%= ts_json %>"></div>
         </div>
 
-        <!-- KPI 4: Defense Matrix & Edge Fleet -->
-        <div class="cyber-card p-5 flex flex-col justify-between gap-3.5">
+        <!-- KPI 4: Edge Nodes & Unique Sources -->
+        <div class="cyber-card p-5 flex flex-col justify-between gap-3">
           <div class="space-y-1.5">
             <div class="flex items-center justify-between gap-2">
-              <span class="text-sm text-base-content/75 font-medium">Edge Nodes &amp; Rules</span>
+              <span class="text-sm text-base-content/75 font-medium">Edge Nodes &amp; Sources</span>
               <span class="font-mono text-sm text-accent shrink-0"><%= armed_rules %> ARMED</span>
             </div>
             <div class="flex items-baseline gap-2">
               <span class="text-3xl font-bold tracking-tight tabular-nums"><%= active_agents_kpi %></span>
-              <span class="text-sm font-mono text-base-content/75">/ <%= [agents.size, active_agents_kpi].max %> online</span>
+              <span class="text-sm font-mono text-base-content/75">/ <%= [agents.size, active_agents_kpi].max %> online · <%= number_with_delimiter(unique_ips_kpi) %> IPs</span>
             </div>
             <div class="text-sm font-mono text-base-content/75 flex items-center justify-between gap-2 pt-0.5">
               <span>Policies: <%= rules.size %> (<%= custom_rules %> custom)</span>
               <%= link_to "Matrix →", rules_path, data: { turbo_frame: "_top" }, class: "text-accent hover:underline shrink-0" %>
             </div>
           </div>
-          <div class="grid grid-cols-12 items-end gap-1.5 h-5" aria-hidden="true">
-            <% sparkline_bar_classes(active_agents_kpi + armed_rules, seed: 2).each_with_index do |h_cls, idx| %>
-              <span class="w-full rounded-[2px] <%= h_cls %> <%= idx == 11 ? 'bg-accent neon-glow' : 'bg-base-300' %>"></span>
-            <% end %>
+          <div class="h-10 w-full"
+               data-controller="chart"
+               data-chart-mode-value="sparkline"
+               data-chart-metric-value="unique_ips"
+               data-chart-label-value="Unique IPs"
+               data-chart-color-value="accent"
+               data-chart-height-value="40"
+               data-chart-series-value="<%= ts_json %>"></div>
+        </div>
+      </div>
+
+      <!-- Row 1.5: Interactive Hero Time-Series Chart -->
+      <div class="cyber-card p-5 space-y-3"
+           data-controller="chart"
+           data-chart-mode-value="timeseries"
+           data-chart-height-value="240"
+           data-chart-zoom-url-value="<%= analytics_path %>"
+           data-chart-series-value="<%= ts_json %>">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <h2 class="text-base font-semibold tracking-tight">Live L7 Traffic, Drops &amp; Latency Timeline</h2>
+            <p class="text-xs font-mono text-base-content/70">Hover any bucket for exact counts · Click legend to toggle series · Drag to zoom into Analytics</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-3 text-xs font-mono">
+            <button type="button" data-series-key="allowed" data-action="click->chart#toggleSeries" class="inline-flex items-center gap-1.5 cursor-pointer hover:opacity-80">
+              <span class="w-2.5 h-2.5 rounded-sm bg-primary"></span><span>Allowed</span>
+            </button>
+            <button type="button" data-series-key="blocked" data-action="click->chart#toggleSeries" class="inline-flex items-center gap-1.5 cursor-pointer hover:opacity-80">
+              <span class="w-2.5 h-2.5 rounded-sm bg-secondary"></span><span>Blocked</span>
+            </button>
+            <button type="button" data-series-key="latency" data-action="click->chart#toggleSeries" class="inline-flex items-center gap-1.5 cursor-pointer hover:opacity-80">
+              <span class="w-3 h-0.5 bg-accent"></span><span>Latency (ms)</span>
+            </button>
+            <span class="inline-flex items-center gap-1.5 text-base-content/70">
+              <span class="w-2 h-2 rounded-full bg-error"></span><span>Ban Event</span>
+            </span>
+            <%= link_to "Open Full Analytics →", analytics_path(range: @window || "24h"), data: { turbo_frame: "_top" }, class: "text-primary font-semibold hover:underline" %>
           </div>
         </div>
+        <div class="w-full min-h-[240px]" data-chart-target="canvas"></div>
       </div>
 
       <!-- Row 2: Analytical Summary Bento (Traffic Telemetry Breakdown + Subsystem Posture Matrix) -->

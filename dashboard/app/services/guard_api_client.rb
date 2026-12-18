@@ -21,8 +21,50 @@ class GuardApiClient
     @api_key = api_key
   end
 
-  def overview
-    request(:get, "/v1/admin/overview")
+  def overview(window: "24h")
+    q = window.present? ? { window: window } : nil
+    request(:get, "/v1/admin/overview", query: q)
+  end
+
+  def analytics_summary(params = {})
+    request(:get, "/v1/admin/analytics/summary", query: compact_query(params))
+  end
+
+  def analytics_attacks(params = {})
+    request(:get, "/v1/admin/analytics/attacks", query: compact_query(params))
+  end
+
+  def analytics_explorer(params = {})
+    request(:get, "/v1/admin/analytics/explorer", query: compact_query(params))
+  end
+
+  def analytics_ip(ip, params = {})
+    request(:get, "/v1/admin/analytics/ip/#{URI.encode_uri_component(ip.to_s)}", query: compact_query(params))
+  end
+
+  def analytics_export(params = {}, format: "csv")
+    query = compact_query(params).merge(format: format)
+    uri = URI.parse("#{@base_url}/v1/admin/analytics/export")
+    uri.query = URI.encode_www_form(query) if query.present?
+
+    http = Net::HTTP.new(uri.host, uri.port)
+    http.use_ssl = (uri.scheme == "https")
+    http.open_timeout = 3
+    http.read_timeout = 15
+
+    req = Net::HTTP::Get.new(uri)
+    req["Authorization"] = "Bearer #{@api_key}"
+    res = http.request(req)
+    unless res.is_a?(Net::HTTPSuccess)
+      raise Error.new("Export failed (#{res.code})", status: res.code.to_i)
+    end
+    [ res.body.to_s, res["Content-Type"].to_s ]
+  rescue Errno::ECONNREFUSED, Net::OpenTimeout, Net::ReadTimeout, SocketError
+    raise Error.new("Backend unavailable — verify Go Control Plane is running", status: 503)
+  end
+
+  def purge_data(payload)
+    request(:post, "/v1/admin/data/purge", body: payload)
   end
 
   def events(ip: nil, host: nil, blocked: nil, limit: 50)
@@ -112,6 +154,14 @@ class GuardApiClient
   end
 
   private
+
+  def compact_query(params)
+    return {} unless params.is_a?(Hash)
+    params.each_with_object({}) do |(k, v), acc|
+      val = v.is_a?(Array) ? v.reject(&:blank?).join(",") : v
+      acc[k] = val if val.present?
+    end
+  end
 
   def request(method, path, query: nil, body: nil)
     uri = URI.parse("#{@base_url}#{path}")

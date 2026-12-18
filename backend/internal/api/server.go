@@ -71,6 +71,7 @@ type AlertManagerStore interface {
 // Server exposes the Synapside Guard HTTP API (agent v1 + admin v1 + healthchecks).
 type Server struct {
 	store           BackendStore
+	analyticsStore  AnalyticsStore
 	alertStore      AlertManagerStore
 	alertNotifier   *alerts.Notifier
 	auth            *auth.Authenticator
@@ -150,6 +151,12 @@ func (s *Server) Handler() http.Handler {
 	// Admin API v1 (consumed server-side by Rails BFF Dashboard)
 	mux.HandleFunc("GET /v1/admin/overview", s.requireAdmin(s.handleAdminOverview))
 	mux.HandleFunc("GET /v1/admin/events", s.requireAdmin(s.handleAdminEvents))
+	mux.HandleFunc("GET /v1/admin/analytics/summary", s.requireAdmin(s.handleAdminAnalyticsSummary))
+	mux.HandleFunc("GET /v1/admin/analytics/attacks", s.requireAdmin(s.handleAdminAnalyticsAttacks))
+	mux.HandleFunc("GET /v1/admin/analytics/explorer", s.requireAdmin(s.handleAdminAnalyticsExplorer))
+	mux.HandleFunc("GET /v1/admin/analytics/ip/{ip}", s.requireAdmin(s.handleAdminAnalyticsIP))
+	mux.HandleFunc("GET /v1/admin/analytics/export", s.requireAdmin(s.handleAdminAnalyticsExport))
+	mux.HandleFunc("POST /v1/admin/data/purge", s.requireAdmin(s.handleAdminDataPurge))
 	mux.HandleFunc("GET /v1/admin/decisions", s.requireAdmin(s.handleAdminListDecisions))
 	mux.HandleFunc("POST /v1/admin/decisions", s.requireAdmin(s.handleAdminCreateDecision))
 	mux.HandleFunc("DELETE /v1/admin/decisions/{id}", s.requireAdmin(s.handleAdminDeleteDecision))
@@ -316,7 +323,16 @@ func (s *Server) tenantForAdmin(r *http.Request) string {
 }
 
 func (s *Server) handleAdminOverview(w http.ResponseWriter, r *http.Request) {
-	stats, err := s.store.GetOverview(r.Context(), s.tenantForAdmin(r))
+	window := strings.TrimSpace(r.URL.Query().Get("window"))
+	var (
+		stats *protocol.OverviewStats
+		err   error
+	)
+	if s.analyticsStore != nil && window != "" {
+		stats, err = s.analyticsStore.GetOverviewForWindow(r.Context(), s.tenantForAdmin(r), window)
+	} else {
+		stats, err = s.store.GetOverview(r.Context(), s.tenantForAdmin(r))
+	}
 	if err != nil {
 		s.logger.Error("admin overview failed", "err", err)
 		writeError(w, http.StatusInternalServerError, "failed to load overview")

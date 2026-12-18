@@ -100,6 +100,7 @@ func (p *Pipeline) Submit(eb EnrichedBatch) {
 			ReqCount:    int32(count),
 			AvgDurMs:    int32(ev.AvgDurMs),
 			Blocked:     ev.Blocked,
+			RuleHint:    ev.RuleHint,
 		}
 		select {
 		case p.persistCh <- rec:

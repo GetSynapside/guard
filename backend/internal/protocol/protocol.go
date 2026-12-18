@@ -68,16 +68,39 @@ type DecisionChange struct {
 // --- Admin API DTOs (consumed by Rails BFF Dashboard) ---
 
 type OverviewStats struct {
-	TotalRequests   int64          `json:"total_requests"`
-	BlockedRequests int64          `json:"blocked_requests"`
-	ActiveBans      int64          `json:"active_bans"`
-	DryRunHits      int64          `json:"dry_run_hits"`
-	ActiveAgents    int64          `json:"active_agents"`
-	GeoIPEnabled    bool           `json:"geoip_enabled"`
-	TopBlockedIPs   []TopCounter   `json:"top_blocked_ips"`
-	TopCountries    []TopCounter   `json:"top_countries,omitempty"`
-	TopPaths        []TopCounter   `json:"top_paths"`
-	RecentDecisions []DecisionItem `json:"recent_decisions"`
+	Window              string             `json:"window"`
+	From                time.Time          `json:"from"`
+	To                  time.Time          `json:"to"`
+	BucketSec           int                `json:"bucket_sec"`
+	TotalRequests       int64              `json:"total_requests"`
+	BlockedRequests     int64              `json:"blocked_requests"`
+	PrevTotalRequests   int64              `json:"prev_total_requests"`
+	PrevBlockedRequests int64              `json:"prev_blocked_requests"`
+	AvgLatencyMs        float64            `json:"avg_latency_ms"`
+	UniqueIPs           int64              `json:"unique_ips"`
+	ActiveBans          int64              `json:"active_bans"`
+	DryRunHits          int64              `json:"dry_run_hits"`
+	ActiveAgents        int64              `json:"active_agents"`
+	GeoIPEnabled        bool               `json:"geoip_enabled"`
+	Timeseries          []TimeseriesBucket `json:"timeseries"`
+	TopBlockedIPs       []TopCounter       `json:"top_blocked_ips"`
+	TopCountries        []TopCounter       `json:"top_countries,omitempty"`
+	TopPaths            []TopCounter       `json:"top_paths"`
+	RecentDecisions     []DecisionItem     `json:"recent_decisions"`
+}
+
+type TimeseriesBucket struct {
+	TS           time.Time `json:"ts"`
+	Total        int64     `json:"total"`
+	Allowed      int64     `json:"allowed"`
+	Blocked      int64     `json:"blocked"`
+	Status4xx    int64     `json:"status_4xx"`
+	Status5xx    int64     `json:"status_5xx"`
+	AvgDurMs     float64   `json:"avg_dur_ms"`
+	UniqueIPs    int64     `json:"unique_ips"`
+	BansCreated  int64     `json:"bans_created"`
+	ShadowHits   int64     `json:"shadow_hits"`
+	OnlineAgents int64     `json:"online_agents"`
 }
 
 type TopCounter struct {
@@ -105,6 +128,142 @@ type TrafficEventRow struct {
 	ReqCount     int       `json:"req_count"`
 	AvgDurMs     int       `json:"avg_dur_ms"`
 	Blocked      bool      `json:"blocked"`
+	RuleHint     string    `json:"rule_hint,omitempty"`
+}
+
+// --- Analytics & Manual Data Purge DTOs (Admin API) ---
+
+type BreakdownRow struct {
+	Key          string  `json:"key"`
+	Label        string  `json:"label,omitempty"`
+	Total        int64   `json:"total"`
+	Blocked      int64   `json:"blocked"`
+	Status4xx    int64   `json:"status_4xx,omitempty"`
+	Status5xx    int64   `json:"status_5xx,omitempty"`
+	AvgDurMs     float64 `json:"avg_dur_ms,omitempty"`
+	UniqueIPs    int64   `json:"unique_ips,omitempty"`
+	SharePct     float64 `json:"share_pct"`
+	CountryCode  string  `json:"country_code,omitempty"`
+	ASN          uint32  `json:"asn,omitempty"`
+	ASOrg        string  `json:"as_org,omitempty"`
+	IsDatacenter bool    `json:"is_datacenter,omitempty"`
+	LastSeen     string  `json:"last_seen,omitempty"`
+}
+
+type HeatmapCell struct {
+	DayOfWeek int   `json:"day_of_week"` // 0=Sun .. 6=Sat (UTC)
+	Hour      int   `json:"hour"`        // 0..23 (UTC)
+	Total     int64 `json:"total"`
+	Blocked   int64 `json:"blocked"`
+}
+
+type AnalyticsSummaryResponse struct {
+	From                time.Time          `json:"from"`
+	To                  time.Time          `json:"to"`
+	BucketSec           int                `json:"bucket_sec"`
+	TotalRequests       int64              `json:"total_requests"`
+	AllowedRequests     int64              `json:"allowed_requests"`
+	BlockedRequests     int64              `json:"blocked_requests"`
+	PrevTotalRequests   int64              `json:"prev_total_requests"`
+	PrevBlockedRequests int64              `json:"prev_blocked_requests"`
+	UniqueIPs           int64              `json:"unique_ips"`
+	UniqueHosts         int64              `json:"unique_hosts"`
+	UniquePaths         int64              `json:"unique_paths"`
+	AvgLatencyMs        float64            `json:"avg_latency_ms"`
+	Error5xx            int64              `json:"error_5xx"`
+	Probe401404         int64              `json:"probe_401_404"`
+	Timeseries          []TimeseriesBucket `json:"timeseries"`
+	TopHosts            []BreakdownRow     `json:"top_hosts"`
+	TopPaths            []BreakdownRow     `json:"top_paths"`
+	Methods             []BreakdownRow     `json:"methods"`
+	StatusCodes         []BreakdownRow     `json:"status_codes"`
+	StatusClasses       []BreakdownRow     `json:"status_classes"`
+	Heatmap             []HeatmapCell      `json:"heatmap"`
+	Facets              AnalyticsFacets    `json:"facets"`
+}
+
+type AnalyticsAttacksResponse struct {
+	From               time.Time          `json:"from"`
+	To                 time.Time          `json:"to"`
+	BucketSec          int                `json:"bucket_sec"`
+	TotalBlocked       int64              `json:"total_blocked"`
+	TotalDecisions     int64              `json:"total_decisions"`
+	ShadowDecisions    int64              `json:"shadow_decisions"`
+	DatacenterRequests int64              `json:"datacenter_requests"`
+	DatacenterBlocked  int64              `json:"datacenter_blocked"`
+	ResidentialBlocked int64              `json:"residential_blocked"`
+	Timeseries         []TimeseriesBucket `json:"timeseries"`
+	BlockReasons       []BreakdownRow     `json:"block_reasons"`
+	TopOffendingIPs    []BreakdownRow     `json:"top_offending_ips"`
+	TopSubnets         []BreakdownRow     `json:"top_subnets"`
+	TopASNs            []BreakdownRow     `json:"top_asns"`
+	TopCountries       []BreakdownRow     `json:"top_countries"`
+	TargetedEndpoints  []BreakdownRow     `json:"targeted_endpoints"`
+	UACategories       []BreakdownRow     `json:"ua_categories"`
+	TopUserAgents      []BreakdownRow     `json:"top_user_agents"`
+	Facets             AnalyticsFacets    `json:"facets"`
+}
+
+type AnalyticsFacets struct {
+	Hosts     []string `json:"hosts"`
+	Rules     []string `json:"rules"`
+	Methods   []string `json:"methods"`
+	Countries []string `json:"countries"`
+}
+
+type AnalyticsExplorerResponse struct {
+	From       time.Time         `json:"from"`
+	To         time.Time         `json:"to"`
+	TotalCount int64             `json:"total_count"`
+	Limit      int               `json:"limit"`
+	Offset     int               `json:"offset"`
+	Events     []TrafficEventRow `json:"events"`
+	Facets     AnalyticsFacets   `json:"facets"`
+}
+
+type IPDossierResponse struct {
+	IP              string             `json:"ip"`
+	From            time.Time          `json:"from"`
+	To              time.Time          `json:"to"`
+	CountryCode     string             `json:"country_code,omitempty"`
+	ASN             uint32             `json:"asn,omitempty"`
+	ASOrg           string             `json:"as_org,omitempty"`
+	IsDatacenter    bool               `json:"is_datacenter,omitempty"`
+	TotalRequests   int64              `json:"total_requests"`
+	BlockedRequests int64              `json:"blocked_requests"`
+	AvgLatencyMs    float64            `json:"avg_latency_ms"`
+	FirstSeen       *time.Time         `json:"first_seen"`
+	LastSeen        *time.Time         `json:"last_seen"`
+	Timeseries      []TimeseriesBucket `json:"timeseries"`
+	TopHosts        []BreakdownRow     `json:"top_hosts"`
+	TopPaths        []BreakdownRow     `json:"top_paths"`
+	UserAgents      []BreakdownRow     `json:"user_agents"`
+	StatusCodes     []BreakdownRow     `json:"status_codes"`
+	Decisions       []DecisionItem     `json:"decisions"`
+}
+
+type DataPurgeRequest struct {
+	DryRun          bool     `json:"dry_run"`
+	Target          string   `json:"target"` // "events", "decisions", "both"
+	Before          string   `json:"before,omitempty"`
+	From            string   `json:"from,omitempty"`
+	To              string   `json:"to,omitempty"`
+	Hosts           []string `json:"hosts,omitempty"`
+	Path            string   `json:"path,omitempty"`
+	IP              string   `json:"ip,omitempty"`
+	StatusCodes     []int    `json:"status_codes,omitempty"`
+	StatusClass     string   `json:"status_class,omitempty"`
+	Blocked         string   `json:"blocked,omitempty"` // "all", "true", "false"
+	RuleReasons     []string `json:"rule_reasons,omitempty"`
+	OnlyExpiredBans bool     `json:"only_expired_bans,omitempty"`
+}
+
+type DataPurgeResponse struct {
+	DryRun           bool  `json:"dry_run"`
+	MatchedEvents    int64 `json:"matched_events"`
+	DeletedEvents    int64 `json:"deleted_events"`
+	MatchedDecisions int64 `json:"matched_decisions"`
+	DeletedDecisions int64 `json:"deleted_decisions"`
 }
 
 type DecisionItem struct {

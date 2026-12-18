@@ -1,6 +1,7 @@
 module ApplicationHelper
   SECTION_META = {
-    "dashboard" => { group: "Monitoring & Analytics", title: "Overview", path_slug: "~/guard/overview", subtitle: "24h telemetry & active edge enforcement" },
+    "dashboard" => { group: "Monitoring & Analytics", title: "Overview", path_slug: "~/guard/overview", subtitle: "Real-time telemetry & active edge enforcement" },
+    "analytics" => { group: "Monitoring & Analytics", title: "Analytics Suite", path_slug: "~/guard/analytics", subtitle: "Deep traffic, attack intelligence & forensics" },
     "traffic"   => { group: "Monitoring & Analytics", title: "Traffic Events", path_slug: "~/guard/telemetry", subtitle: "LGPD-sanitized L7 telemetry windows" },
     "decisions" => { group: "Protection & Policy", title: "Decisions & Bans", path_slug: "~/guard/decisions", subtitle: "Manual & automated L7 blocks" },
     "rules"     => { group: "Protection & Policy", title: "Detection Rules", path_slug: "~/guard/rules-matrix", subtitle: "Layer 1, Bot defense & Scoped burst policies" },
@@ -11,7 +12,8 @@ module ApplicationHelper
 
   SPARK_HEIGHTS = %w[h-1 h-1.5 h-2 h-2.5 h-3 h-3.5 h-4 h-5 h-6].freeze
 
-  # Generates 12 deterministic Tailwind height classes for Stackwise-style segmented bar sparklines (zero inline styles).
+  # Legacy compact decorative bars used only by secondary admin pages (decisions/alerts/agents/allowlist).
+  # Home, Traffic Events, and the Analytics Suite use real interactive SVG charts via chart_controller.js.
   def sparkline_bar_classes(value, seed: 1)
     val = value.to_i
     return Array.new(11, "h-1") + [ val > 0 ? "h-2.5" : "h-1" ] if val <= 0
@@ -24,6 +26,92 @@ module ApplicationHelper
         SPARK_HEIGHTS[wave]
       end
     end
+  end
+
+  def delta_pct(current, previous)
+    cur = current.to_f
+    prev = previous.to_f
+    return nil if prev <= 0 && cur <= 0
+    return 100.0 if prev <= 0 && cur > 0
+    (((cur - prev) / prev) * 100.0).round(1)
+  end
+
+  def format_bucket_label(raw_ts, short: false)
+    return "" if raw_ts.blank?
+    t = Time.parse(raw_ts.to_s).utc
+    short ? t.strftime("%H:%M") : t.strftime("%b %d, %H:%M UTC")
+  rescue ArgumentError, TypeError
+    raw_ts.to_s
+  end
+
+  def rule_reason_badge_class(reason)
+    r = reason.to_s
+    return "badge-ghost" if r.blank? || r == "unspecified"
+    case r
+    when /probe|sql|xss|jndi/i then "badge-error badge-soft"
+    when /bruteforce|auth/i then "badge-warning badge-soft"
+    when /404|scan|user_agent/i then "badge-secondary badge-soft"
+    when /rate|flood|subnet/i then "badge-primary badge-soft"
+    when /ai_scraper/i then "badge-accent badge-soft"
+    else "badge-outline"
+    end
+  end
+
+  # Builds real bucket data points from an array of event rows (used on Traffic Events page).
+  def events_to_timeseries(events, buckets: 12)
+    rows = Array(events)
+    return [] if rows.empty?
+    parsed = rows.filter_map do |ev|
+      t = Time.parse(ev["window_start"].to_s).utc rescue nil
+      next unless t
+      [ t, ev ]
+    end
+    return [] if parsed.empty?
+    min_t = parsed.map(&:first).min
+    max_t = parsed.map(&:first).max
+    span = [ (max_t - min_t).to_f, 1.0 ].max
+    step = span / buckets
+    out = Array.new(buckets) do |i|
+      b_start = min_t + (i * step)
+      { "ts" => b_start.iso8601, "total" => 0, "allowed" => 0, "blocked" => 0, "avg_dur_ms" => 0.0, "_dur_sum" => 0.0, "_windows" => 0 }
+    end
+    parsed.each do |t, ev|
+      idx = [ ((t - min_t) / step).floor, buckets - 1 ].min
+      idx = 0 if idx < 0
+      cnt = ev["req_count"].to_i
+      out[idx]["total"] += cnt
+      if ev["blocked"]
+        out[idx]["blocked"] += cnt
+      else
+        out[idx]["allowed"] += cnt
+      end
+      out[idx]["_dur_sum"] += ev["avg_dur_ms"].to_f * cnt
+      out[idx]["_windows"] += cnt
+    end
+    out.each do |b|
+      b["avg_dur_ms"] = b["_windows"] > 0 ? (b["_dur_sum"] / b["_windows"]).round(1) : 0.0
+      b.delete("_dur_sum")
+      b.delete("_windows")
+    end
+    out
+  end
+
+  def active_filter_chips(filters)
+    chips = []
+    return chips unless filters.is_a?(Hash)
+    mapping = {
+      host: "Host", hosts: "Hosts", path: "Path", ip: "IP/CIDR",
+      methods: "Method", status_codes: "Status", status_class: "Class",
+      blocked: "Blocked", rule: "Rule", rules: "Rules", ua: "UA",
+      ua_category: "UA Type", country: "Country", countries: "Countries",
+      asn: "ASN", datacenter: "DC", min_latency_ms: "Min ms"
+    }
+    mapping.each do |k, label|
+      val = filters[k]
+      next if val.blank?
+      chips << { key: k, label: "#{label}: #{val}" }
+    end
+    chips
   end
 
   RULE_TITLES = {

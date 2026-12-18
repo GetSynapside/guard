@@ -119,6 +119,7 @@ func main() {
 	authenticator := auth.NewAuthenticator(cfg.AdminAPIKey, store.LookupAgentByHash)
 	srv := api.NewServer(store, authenticator, pipeline, decisionsSvc, engine, rec, logger, defaultTenantID, cfg.MaxDecompressed)
 	srv.SetAlertManager(alertStore, alertNotifier)
+	srv.SetAnalyticsStore(store)
 	srv.SetGeoIP(geoipSvc)
 
 	httpServer := &http.Server{

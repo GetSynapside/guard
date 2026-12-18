@@ -30,6 +30,7 @@ type EventRecord struct {
 	ReqCount     int32
 	AvgDurMs     int32
 	Blocked      bool
+	RuleHint     string
 }
 
 // CopyEvents bulk-inserts aggregated telemetry rows using PostgreSQL binary COPY.
@@ -45,7 +46,7 @@ func (s *Store) CopyEvents(ctx context.Context, rows []EventRecord, rec metrics.
 			"window_start", "tenant_id", "agent_id", "client_ip",
 			"country_code", "asn", "as_org", "is_datacenter",
 			"host", "method", "path", "user_agent",
-			"status_code", "req_count", "avg_dur_ms", "blocked",
+			"status_code", "req_count", "avg_dur_ms", "blocked", "rule_hint",
 		},
 		pgx.CopyFromSlice(len(rows), func(i int) ([]any, error) {
 			r := rows[i]
@@ -53,7 +54,7 @@ func (s *Store) CopyEvents(ctx context.Context, rows []EventRecord, rec metrics.
 				r.WindowStart, r.TenantID, r.AgentID, r.ClientIP,
 				r.CountryCode, r.ASN, r.ASOrg, r.IsDatacenter,
 				r.Host, r.Method, r.Path, r.UserAgent,
-				r.StatusCode, r.ReqCount, r.AvgDurMs, r.Blocked,
+				r.StatusCode, r.ReqCount, r.AvgDurMs, r.Blocked, r.RuleHint,
 			}, nil
 		}),
 	)
@@ -66,10 +67,43 @@ func (s *Store) CopyEvents(ctx context.Context, rows []EventRecord, rec metrics.
 	return nil
 }
 
-// GetOverview returns aggregated KPIs over the last 24h for the Dashboard.
+// GetOverview returns aggregated KPIs and real time-series buckets for the Dashboard.
 func (s *Store) GetOverview(ctx context.Context, tenantID string) (*protocol.OverviewStats, error) {
-	since := time.Now().UTC().Add(-24 * time.Hour)
+	return s.GetOverviewForWindow(ctx, tenantID, "24h")
+}
+
+// GetOverviewForWindow returns aggregated KPIs and real time-series buckets over the selected window (1h, 6h, 24h, 7d).
+func (s *Store) GetOverviewForWindow(ctx context.Context, tenantID, window string) (*protocol.OverviewStats, error) {
+	now := time.Now().UTC()
+	var dur time.Duration
+	var bucketSec int
+	switch strings.ToLower(strings.TrimSpace(window)) {
+	case "1h":
+		window = "1h"
+		dur = 1 * time.Hour
+		bucketSec = 300 // 12 buckets of 5m
+	case "6h":
+		window = "6h"
+		dur = 6 * time.Hour
+		bucketSec = 1800 // 12 buckets of 30m
+	case "7d":
+		window = "7d"
+		dur = 7 * 24 * time.Hour
+		bucketSec = 21600 // 28 buckets of 6h
+	default:
+		window = "24h"
+		dur = 24 * time.Hour
+		bucketSec = 3600 // 24 buckets of 1h
+	}
+
+	since := now.Add(-dur)
+	prevSince := since.Add(-dur)
 	stats := &protocol.OverviewStats{
+		Window:          window,
+		From:            since,
+		To:              now,
+		BucketSec:       bucketSec,
+		Timeseries:      []protocol.TimeseriesBucket{},
 		TopBlockedIPs:   []protocol.TopCounter{},
 		TopCountries:    []protocol.TopCounter{},
 		TopPaths:        []protocol.TopCounter{},
@@ -79,13 +113,23 @@ func (s *Store) GetOverview(ctx context.Context, tenantID string) (*protocol.Ove
 	err := s.Pool.QueryRow(ctx, `
 		SELECT
 			COALESCE(SUM(req_count), 0),
-			COALESCE(SUM(req_count) FILTER (WHERE blocked), 0)
+			COALESCE(SUM(req_count) FILTER (WHERE blocked), 0),
+			COALESCE(SUM(avg_dur_ms::double precision * req_count) / NULLIF(SUM(req_count), 0), 0),
+			COUNT(DISTINCT client_ip)
 		FROM traffic_events
 		WHERE tenant_id = $1::uuid AND window_start >= $2
-	`, tenantID, since).Scan(&stats.TotalRequests, &stats.BlockedRequests)
+	`, tenantID, since).Scan(&stats.TotalRequests, &stats.BlockedRequests, &stats.AvgLatencyMs, &stats.UniqueIPs)
 	if err != nil {
 		return nil, fmt.Errorf("overview traffic totals: %w", err)
 	}
+
+	_ = s.Pool.QueryRow(ctx, `
+		SELECT
+			COALESCE(SUM(req_count), 0),
+			COALESCE(SUM(req_count) FILTER (WHERE blocked), 0)
+		FROM traffic_events
+		WHERE tenant_id = $1::uuid AND window_start >= $2 AND window_start < $3
+	`, tenantID, prevSince, since).Scan(&stats.PrevTotalRequests, &stats.PrevBlockedRequests)
 
 	err = s.Pool.QueryRow(ctx, `
 		SELECT
@@ -105,6 +149,8 @@ func (s *Store) GetOverview(ctx context.Context, tenantID string) (*protocol.Ove
 	if err != nil {
 		return nil, fmt.Errorf("overview agent totals: %w", err)
 	}
+
+	stats.Timeseries, _ = s.queryTimeseriesBuckets(ctx, tenantID, since, now, bucketSec, nil, nil, stats.ActiveAgents)
 
 	rows, err := s.Pool.Query(ctx, `
 		SELECT host(client_ip), SUM(req_count) AS total
@@ -203,7 +249,7 @@ func (s *Store) ListTrafficEvents(ctx context.Context, tenantID, ipFilter, hostF
 		SELECT window_start, agent_id::text, host(client_ip),
 		       country_code, asn, as_org, is_datacenter,
 		       host, method, path,
-		       user_agent, status_code, req_count, avg_dur_ms, blocked
+		       user_agent, status_code, req_count, avg_dur_ms, blocked, rule_hint
 		FROM traffic_events
 		WHERE %s
 		ORDER BY window_start DESC
@@ -224,7 +270,7 @@ func (s *Store) ListTrafficEvents(ctx context.Context, tenantID, ipFilter, hostF
 			&r.WindowStart, &r.AgentID, &r.ClientIP,
 			&r.CountryCode, &asn, &r.ASOrg, &r.IsDatacenter,
 			&r.Host, &r.Method,
-			&r.Path, &r.UserAgent, &r.StatusCode, &r.ReqCount, &r.AvgDurMs, &r.Blocked,
+			&r.Path, &r.UserAgent, &r.StatusCode, &r.ReqCount, &r.AvgDurMs, &r.Blocked, &r.RuleHint,
 		); err != nil {
 			return nil, err
 		}

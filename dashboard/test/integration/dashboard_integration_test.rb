@@ -116,13 +116,22 @@ class DashboardIntegrationTest < ActionDispatch::IntegrationTest
     post session_path, params: { email_address: @user.email_address, password: "StrongTestPassword!123" }
 
     fake_client = Object.new
-    def fake_client.overview
+    def fake_client.overview(window: "24h")
       {
+        "window" => window,
         "total_requests" => 12_450,
         "blocked_requests" => 1_230,
+        "prev_total_requests" => 10_000,
+        "prev_blocked_requests" => 1_000,
+        "avg_latency_ms" => 42.5,
+        "unique_ips" => 320,
         "active_bans" => 18,
         "dry_run_hits" => 42,
         "active_agents" => 2,
+        "timeseries" => [
+          { "ts" => (Time.now.utc - 3600).iso8601, "total" => 6000, "allowed" => 5400, "blocked" => 600, "status_4xx" => 200, "status_5xx" => 5, "avg_dur_ms" => 40.2, "unique_ips" => 180, "bans_created" => 2, "shadow_hits" => 1 },
+          { "ts" => Time.now.utc.iso8601, "total" => 6450, "allowed" => 5820, "blocked" => 630, "status_4xx" => 210, "status_5xx" => 3, "avg_dur_ms" => 44.8, "unique_ips" => 210, "bans_created" => 1, "shadow_hits" => 0 }
+        ],
         "top_blocked_ips" => [ { "key" => "203.0.113.77", "count" => 640 } ],
         "top_paths" => [ { "key" => "/wp-login.php", "count" => 890 } ],
         "recent_decisions" => [
@@ -207,6 +216,93 @@ class DashboardIntegrationTest < ActionDispatch::IntegrationTest
     ensure
       GuardApiClient.singleton_class.send(:alias_method, :new, :orig_new_for_test)
       GuardApiClient.singleton_class.send(:remove_method, :orig_new_for_test)
+    end
+  end
+
+  test "renders 3-page analytics suite, IP dossier, and manual purge preview" do
+    post session_path, params: { email_address: @user.email_address, password: "StrongTestPassword!123" }
+
+    fake_client = Object.new
+    def fake_client.analytics_summary(_params = {})
+      {
+        "total_requests" => 500, "allowed_requests" => 420, "blocked_requests" => 80,
+        "prev_total_requests" => 400, "prev_blocked_requests" => 50,
+        "unique_ips" => 42, "unique_hosts" => 2, "unique_paths" => 18,
+        "avg_latency_ms" => 35.4, "error_5xx" => 2, "probe_401_404" => 19,
+        "timeseries" => [ { "ts" => Time.now.utc.iso8601, "total" => 500, "allowed" => 420, "blocked" => 80, "avg_dur_ms" => 35.4, "unique_ips" => 42 } ],
+        "top_hosts" => [ { "key" => "api.example.com", "total" => 500, "blocked" => 80, "avg_dur_ms" => 35.4, "share_pct" => 100.0 } ],
+        "top_paths" => [ { "key" => "/.env", "total" => 80, "blocked" => 80, "avg_dur_ms" => 1.2, "share_pct" => 16.0 } ],
+        "methods" => [ { "key" => "GET", "total" => 500, "blocked" => 80, "share_pct" => 100.0 } ],
+        "status_codes" => [ { "key" => "403", "total" => 80, "blocked" => 80, "share_pct" => 16.0 } ],
+        "status_classes" => [ { "key" => "2xx", "total" => 420, "blocked" => 0, "share_pct" => 84.0 }, { "key" => "4xx", "total" => 80, "blocked" => 80, "share_pct" => 16.0 } ],
+        "heatmap" => [ { "day_of_week" => 1, "hour" => 14, "total" => 500, "blocked" => 80 } ],
+        "facets" => { "hosts" => [ "api.example.com" ], "rules" => [ "bad_url_probe" ], "methods" => [ "GET" ], "countries" => [ "US" ] }
+      }
+    end
+    def fake_client.analytics_attacks(_params = {})
+      {
+        "total_blocked" => 80, "total_decisions" => 3, "shadow_decisions" => 1,
+        "datacenter_requests" => 120, "datacenter_blocked" => 70, "residential_blocked" => 10,
+        "timeseries" => [],
+        "block_reasons" => [ { "key" => "bad_url_probe", "total" => 80, "unique_ips" => 3, "share_pct" => 100.0 } ],
+        "top_offending_ips" => [ { "key" => "203.0.113.77", "total" => 80, "blocked" => 80, "status_4xx" => 80, "country_code" => "US", "is_datacenter" => true } ],
+        "top_subnets" => [ { "key" => "203.0.113.0/24", "unique_ips" => 2, "blocked" => 80, "is_datacenter" => true } ],
+        "top_asns" => [ { "key" => "AS16509", "asn" => 16509, "as_org" => "Amazon", "blocked" => 70 } ],
+        "top_countries" => [ { "key" => "US", "blocked" => 70, "unique_ips" => 2 } ],
+        "targeted_endpoints" => [ { "key" => "/.env", "total" => 80, "blocked" => 80, "status_4xx" => 80, "unique_ips" => 2 } ],
+        "ua_categories" => [ { "key" => "scanner", "label" => "Exploit / Vuln Scanners", "total" => 80, "share_pct" => 100.0 } ],
+        "top_user_agents" => [],
+        "facets" => { "hosts" => [ "api.example.com" ], "rules" => [ "bad_url_probe" ], "methods" => [ "GET" ], "countries" => [ "US" ] }
+      }
+    end
+    def fake_client.analytics_explorer(_params = {})
+      {
+        "total_count" => 1, "limit" => 50, "offset" => 0,
+        "events" => [
+          { "window_start" => Time.now.utc.iso8601, "client_ip" => "203.0.113.77", "host" => "api.example.com", "method" => "GET", "path" => "/.env", "user_agent" => "nuclei", "status_code" => 403, "req_count" => 80, "avg_dur_ms" => 1, "blocked" => true, "rule_hint" => "bad_url_probe" }
+        ],
+        "facets" => { "hosts" => [ "api.example.com" ], "rules" => [ "bad_url_probe" ], "methods" => [ "GET" ], "countries" => [ "US" ] }
+      }
+    end
+    def fake_client.analytics_ip(_ip, _params = {})
+      {
+        "ip" => "203.0.113.77", "total_requests" => 80, "blocked_requests" => 80, "avg_latency_ms" => 1.2,
+        "first_seen" => Time.now.utc.iso8601, "last_seen" => Time.now.utc.iso8601,
+        "timeseries" => [], "top_hosts" => [], "top_paths" => [ { "key" => "/.env", "total" => 80 } ],
+        "user_agents" => [ { "key" => "nuclei", "total" => 80 } ], "status_codes" => [],
+        "decisions" => [ { "action" => "ban", "dry_run" => false, "reason" => "bad_url_probe", "status_code" => 403, "updated_at" => Time.now.utc.iso8601 } ]
+      }
+    end
+    def fake_client.purge_data(_payload)
+      { "dry_run" => true, "matched_events" => 12, "deleted_events" => 0, "matched_decisions" => 1, "deleted_decisions" => 0 }
+    end
+
+    GuardApiClient.singleton_class.send(:alias_method, :orig_new_for_analytics_test, :new)
+    GuardApiClient.define_singleton_method(:new) { |**_kwargs| fake_client }
+
+    begin
+      get analytics_path(range: "24h", host: "api.example.com")
+      assert_response :success
+      assert_match "Traffic Intensity Heatmap", response.body
+
+      get analytics_attacks_path(range: "24h")
+      assert_response :success
+      assert_match "bad_url_probe", response.body
+
+      get analytics_explorer_path(range: "24h")
+      assert_response :success
+      assert_match "Manual Data Retention", response.body
+      assert_match "bad_url_probe", response.body
+
+      get analytics_ip_path(ip: "203.0.113.77")
+      assert_response :success
+      assert_match "Forensic IP Dossier", response.body
+
+      post analytics_purge_path, params: { dry_run: "true", target: "both", status_class: "4xx" }
+      assert_redirected_to analytics_explorer_path(range: "24h", purge_open: "1", status_class: "4xx")
+    ensure
+      GuardApiClient.singleton_class.send(:alias_method, :new, :orig_new_for_analytics_test)
+      GuardApiClient.singleton_class.send(:remove_method, :orig_new_for_analytics_test)
     end
   end
 end

@@ -121,7 +121,8 @@ func Load(logger *slog.Logger) (*Config, error) {
 		return nil, err
 	}
 
-	retention := parseIntEnv("RETENTION_DAYS", 7, 1, 365)
+	// 0 = indefinite retention (records kept until manually purged in Analytics/Data Management).
+	retention := parseIntEnv("RETENTION_DAYS", 0, 0, 3650)
 
 	slowEnabled := true
 	if raw := strings.TrimSpace(os.Getenv("SLOW_ANALYZER_ENABLED")); raw != "" {

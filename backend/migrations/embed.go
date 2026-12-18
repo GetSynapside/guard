@@ -10,3 +10,6 @@ var P1SQL string
 
 //go:embed 003_p2_geoip_asn.sql
 var P2GeoIPSQL string
+
+//go:embed 004_p3_analytics.sql
+var P3AnalyticsSQL string

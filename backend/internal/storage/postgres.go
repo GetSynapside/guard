@@ -133,6 +133,9 @@ func (s *Store) Migrate(ctx context.Context) error {
 	if _, err := s.Pool.Exec(ctx, migrations.P2GeoIPSQL); err != nil {
 		return fmt.Errorf("run 003_p2_geoip_asn.sql: %w", err)
 	}
+	if _, err := s.Pool.Exec(ctx, migrations.P3AnalyticsSQL); err != nil {
+		return fmt.Errorf("run 004_p3_analytics.sql: %w", err)
+	}
 	return nil
 }
 
