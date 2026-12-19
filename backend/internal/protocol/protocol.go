@@ -442,3 +442,30 @@ type CreateAPITokenResponse struct {
 	Token string `json:"token"`
 	APITokenItem
 }
+
+// ExportLinkItem represents an active temporary download link without exposing token_hash.
+type ExportLinkItem struct {
+	ID               string            `json:"id"`
+	TenantID         string            `json:"tenant_id"`
+	Dataset          string            `json:"dataset"`
+	Filename         string            `json:"filename"`
+	QueryParams      map[string]string `json:"query_params"`
+	DownloadCount    int               `json:"download_count"`
+	LastDownloadedAt *time.Time        `json:"last_downloaded_at"`
+	ExpiresAt        time.Time         `json:"expires_at"`
+	CreatedAt        time.Time         `json:"created_at"`
+}
+
+// CreateExportLinkRequest creates a 5-minute unauthenticated export download link.
+type CreateExportLinkRequest struct {
+	Dataset     string            `json:"dataset"`
+	QueryParams map[string]string `json:"query_params,omitempty"`
+}
+
+// CreateExportLinkResponse returns the raw token and download URL exactly once upon creation.
+type CreateExportLinkResponse struct {
+	Token        string `json:"token"`
+	DownloadPath string `json:"download_path"`
+	DownloadURL  string `json:"download_url"`
+	ExportLinkItem
+}

@@ -19,3 +19,6 @@ var GeoIPSettingsSQL string
 
 //go:embed 006_api_tokens.sql
 var APITokensSQL string
+
+//go:embed 007_export_links.sql
+var ExportLinksSQL string

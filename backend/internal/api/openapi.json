@@ -1683,6 +1683,142 @@
         }
       }
     },
+    "/v1/admin/exports/links": {
+      "get": {
+        "tags": ["ML Exports"],
+        "operationId": "listExportLinks",
+        "summary": "List active temporary export links",
+        "description": "Purges expired links and returns active non-expired 5-minute download links for the authenticated tenant without exposing token hashes or raw tokens. Required scope: `read`.",
+        "x-required-scope": "read",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "200": {
+            "description": "Active temporary export links.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "links": {
+                      "type": "array",
+                      "items": { "$ref": "#/components/schemas/ExportLinkItem" }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" }
+        }
+      },
+      "post": {
+        "tags": ["ML Exports"],
+        "operationId": "createExportLink",
+        "summary": "Create 5-minute temporary export link",
+        "description": "Generates a unique, unauthenticated download URL valid for 5 minutes and bound strictly to the requested dataset and validated query parameters. Only the SHA-256 token hash is persisted; the raw token and URL are returned once. Subject to export rate limits (15 req/min PAT, 120 req/min BFF). Required scope: `read`.",
+        "x-required-scope": "read",
+        "security": [{ "bearerAuth": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/CreateExportLinkRequest" }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Temporary export link created (returns raw token and download URL once).",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/CreateExportLinkResponse" }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "503": { "$ref": "#/components/responses/ServiceUnavailable" }
+        }
+      }
+    },
+    "/v1/admin/exports/links/{id}": {
+      "delete": {
+        "tags": ["ML Exports"],
+        "operationId": "revokeExportLink",
+        "summary": "Revoke temporary export link",
+        "description": "Immediately invalidates and deletes an active temporary export link owned by the tenant. Required scope: `write`.",
+        "x-required-scope": "write",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "UUID of the temporary export link.",
+            "schema": { "type": "string", "format": "uuid" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Export link revoked.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "revoked": { "type": "boolean" }
+                  }
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "503": { "$ref": "#/components/responses/ServiceUnavailable" }
+        }
+      }
+    },
+    "/v1/exports/download/{token}": {
+      "get": {
+        "tags": ["ML Exports"],
+        "operationId": "downloadTemporaryExport",
+        "summary": "Download export via temporary 5-minute link",
+        "description": "Public, unauthenticated streaming download endpoint for links created via `POST /v1/admin/exports/links`. Valid for 5 minutes and automatically purged once expired. Ignores caller query parameters and strictly serves the tenant, dataset, and filters captured when the link was created. Rate limited to 30 req/min per client IP.",
+        "security": [],
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "required": true,
+            "description": "Opaque URL-safe token returned once by `POST /v1/admin/exports/links`.",
+            "schema": { "type": "string", "pattern": "^[A-Za-z0-9_-]{32,128}$" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Streaming CSV or ZIP attachment download.",
+            "content": {
+              "text/csv": {
+                "schema": { "type": "string", "format": "binary" }
+              },
+              "application/zip": {
+                "schema": { "type": "string", "format": "binary" }
+              }
+            }
+          },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "503": { "$ref": "#/components/responses/ServiceUnavailable" }
+        }
+      }
+    },
     "/v1/openapi.json": {
       "get": {
         "tags": ["Documentation"],
@@ -2598,6 +2734,73 @@
             "required": ["token"],
             "properties": {
               "token": { "type": "string", "description": "One-time raw Personal Access Token (`tg_pat_...`). Never returned again." }
+            }
+          }
+        ]
+      },
+      "ExportLinkItem": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "tenant_id": { "type": "string", "format": "uuid" },
+          "dataset": {
+            "type": "string",
+            "enum": [
+              "traffic.csv",
+              "traffic_ml.csv",
+              "decisions.csv",
+              "rules.csv",
+              "allowlist.csv",
+              "agents.csv",
+              "alerts.csv",
+              "bundle.zip"
+            ]
+          },
+          "filename": { "type": "string" },
+          "query_params": {
+            "type": "object",
+            "additionalProperties": { "type": "string" }
+          },
+          "download_count": { "type": "integer", "minimum": 0 },
+          "last_downloaded_at": { "type": ["string", "null"], "format": "date-time" },
+          "expires_at": { "type": "string", "format": "date-time" },
+          "created_at": { "type": "string", "format": "date-time" }
+        }
+      },
+      "CreateExportLinkRequest": {
+        "type": "object",
+        "required": ["dataset"],
+        "properties": {
+          "dataset": {
+            "type": "string",
+            "enum": [
+              "traffic.csv",
+              "traffic_ml.csv",
+              "decisions.csv",
+              "rules.csv",
+              "allowlist.csv",
+              "agents.csv",
+              "alerts.csv",
+              "bundle.zip"
+            ]
+          },
+          "query_params": {
+            "type": "object",
+            "description": "Optional allow-listed export filter parameters (`range`, `from`, `to`, `host`, `ip`, `blocked`, `rule`, `active_only`, `dry_run`, `action`, `limit`, `include_ml`, `tables`).",
+            "additionalProperties": { "type": "string" }
+          }
+        }
+      },
+      "CreateExportLinkResponse": {
+        "allOf": [
+          { "$ref": "#/components/schemas/ExportLinkItem" },
+          {
+            "type": "object",
+            "required": ["token", "download_path", "download_url"],
+            "properties": {
+              "token": { "type": "string", "description": "One-time opaque URL-safe download token. Never returned again." },
+              "download_path": { "type": "string", "description": "Relative download path (`/v1/exports/download/{token}`)." },
+              "download_url": { "type": "string", "format": "uri", "description": "Full unauthenticated download URL valid for 5 minutes." }
             }
           }
         ]

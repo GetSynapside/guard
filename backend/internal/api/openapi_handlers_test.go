@@ -52,6 +52,9 @@ func TestOpenAPISpecValidAndComplete(t *testing.T) {
 		"APITokenItem",
 		"CreateAPITokenRequest",
 		"CreateAPITokenResponse",
+		"ExportLinkItem",
+		"CreateExportLinkRequest",
+		"CreateExportLinkResponse",
 	} {
 		if _, exists := schemas[requiredSchema]; !exists {
 			t.Errorf("missing required schema %q", requiredSchema)
@@ -110,6 +113,10 @@ func TestOpenAPISpecValidAndComplete(t *testing.T) {
 		{"get", "/v1/admin/exports/agents.csv"},
 		{"get", "/v1/admin/exports/alerts.csv"},
 		{"get", "/v1/admin/exports/bundle.zip"},
+		{"get", "/v1/admin/exports/links"},
+		{"post", "/v1/admin/exports/links"},
+		{"delete", "/v1/admin/exports/links/{id}"},
+		{"get", "/v1/exports/download/{token}"},
 		{"get", "/v1/openapi.json"},
 		{"get", "/v1/docs"},
 	}

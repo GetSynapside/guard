@@ -199,6 +199,7 @@ func main() {
 	srv.SetAnalyticsStore(store)
 	srv.SetAPITokenStore(store)
 	srv.SetExportStore(store)
+	srv.SetExportLinkStore(store)
 	srv.SetGeoIP(geoipSvc)
 	srv.SetGeoIPSettingsManager(geoipSettingsStore, geoipSvc, cfg.MaxMindLicenseKey)
 

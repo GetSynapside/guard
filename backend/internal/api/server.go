@@ -75,6 +75,7 @@ type Server struct {
 	alertStore      AlertManagerStore
 	tokenStore      APITokenStore
 	exportStore     ExportStore
+	exportLinkStore ExportLinkStore
 	alertNotifier   *alerts.Notifier
 	auth            *auth.Authenticator
 	pipeline        *ingest.Pipeline
@@ -200,6 +201,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/admin/exports/agents.csv", exportAuth(s.handleAdminExportAgentsCSV))
 	mux.HandleFunc("GET /v1/admin/exports/alerts.csv", exportAuth(s.handleAdminExportAlertsCSV))
 	mux.HandleFunc("GET /v1/admin/exports/bundle.zip", exportAuth(s.handleAdminExportBundleZIP))
+
+	// Temporary 5-minute export links (create/list/revoke authenticated; download public)
+	mux.HandleFunc("GET /v1/admin/exports/links", s.requireAdminScope("read", s.handleAdminListExportLinks))
+	mux.HandleFunc("POST /v1/admin/exports/links", exportAuth(s.handleAdminCreateExportLink))
+	mux.HandleFunc("DELETE /v1/admin/exports/links/{id}", s.requireAdminScope("write", s.handleAdminDeleteExportLink))
+	mux.HandleFunc("GET /v1/exports/download/{token}", s.handleDownloadTemporaryExport)
 
 	// OpenAPI 3.1.0 Spec & Documentation (read scope)
 	mux.HandleFunc("GET /v1/openapi.json", s.requireAdminScope("read", s.handleOpenAPIJSON))
