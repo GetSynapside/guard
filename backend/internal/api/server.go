@@ -79,6 +79,9 @@ type Server struct {
 	decisionsSvc    *decisions.Service
 	engine          *analyzer.Engine
 	geoip           geoip.Provider
+	geoipSvc        *geoip.Service
+	geoipSettings   GeoIPSettingsStore
+	maxmindEnvKey   string
 	recorder        metrics.Recorder
 	logger          *slog.Logger
 	defaultTenantID string
@@ -174,6 +177,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PATCH /v1/admin/alerts/{id}", s.requireAdmin(s.handleAdminUpdateAlert))
 	mux.HandleFunc("DELETE /v1/admin/alerts/{id}", s.requireAdmin(s.handleAdminDeleteAlert))
 	mux.HandleFunc("POST /v1/admin/alerts/{id}/test", s.requireAdmin(s.handleAdminTestAlert))
+	mux.HandleFunc("GET /v1/admin/settings/geoip", s.requireAdmin(s.handleAdminGetGeoIPSettings))
+	mux.HandleFunc("PATCH /v1/admin/settings/geoip", s.requireAdmin(s.handleAdminUpdateGeoIPSettings))
+	mux.HandleFunc("POST /v1/admin/settings/geoip/sync", s.requireAdmin(s.handleAdminSyncGeoIP))
 
 	return s.securityHeaders(mux)
 }

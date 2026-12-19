@@ -32,10 +32,12 @@ type Config struct {
 	GlobalMinTenants        int
 	GoodBotsRefreshEnabled  bool
 	GoodBotsRefreshInterval time.Duration
+	GeoIPDataDir            string
 	GeoIPCountryDBPath      string
 	GeoIPASNDBPath          string
 	GeoIPDatacenterASNs     []uint32
 	GeoIPDatacenterRigor    float64
+	MaxMindLicenseKey       string
 	KMSMasterKey            []byte
 }
 
@@ -152,10 +154,24 @@ func Load(logger *slog.Logger) (*Config, error) {
 	}
 	goodBotsInterval := parseDurationEnv("GOOD_BOTS_REFRESH_INTERVAL", 6*time.Hour, 15*time.Minute, 7*24*time.Hour)
 
+	geoipDataDir := strings.TrimSpace(os.Getenv("GEOIP_DATA_DIR"))
+	if geoipDataDir == "" {
+		geoipDataDir = "/var/lib/guard/geoip"
+	}
 	geoipCountryPath := strings.TrimSpace(os.Getenv("GEOIP_COUNTRY_DB_PATH"))
+	if geoipCountryPath == "" {
+		geoipCountryPath = geoipDataDir + "/GeoLite2-Country.mmdb"
+	}
 	geoipASNPath := strings.TrimSpace(os.Getenv("GEOIP_ASN_DB_PATH"))
+	if geoipASNPath == "" {
+		geoipASNPath = geoipDataDir + "/GeoLite2-ASN.mmdb"
+	}
 	geoipDCASNs := parseUint32ListEnv("GEOIP_DATACENTER_ASNS")
 	geoipDCRigor := parseFloatEnv("GEOIP_DATACENTER_RIGOR", 0.5, 0.1, 1.0)
+	maxmindLicenseKey, err := ResolveSecret("MAXMIND_LICENSE_KEY", masterKey)
+	if err != nil {
+		return nil, err
+	}
 
 	return &Config{
 		AppMode:           mode,
@@ -181,10 +197,12 @@ func Load(logger *slog.Logger) (*Config, error) {
 		GlobalMinTenants:        globalMinTenants,
 		GoodBotsRefreshEnabled:  goodBotsRefresh,
 		GoodBotsRefreshInterval: goodBotsInterval,
+		GeoIPDataDir:            geoipDataDir,
 		GeoIPCountryDBPath:      geoipCountryPath,
 		GeoIPASNDBPath:          geoipASNPath,
 		GeoIPDatacenterASNs:     geoipDCASNs,
 		GeoIPDatacenterRigor:    geoipDCRigor,
+		MaxMindLicenseKey:       maxmindLicenseKey,
 		KMSMasterKey:            masterKey,
 	}, nil
 }

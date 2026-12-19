@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/netip"
 	"strings"
+	"sync"
 
 	"github.com/oschwald/maxminddb-golang"
 )
@@ -97,10 +98,14 @@ type mmdbASNRecord struct {
 	AutonomousSystemOrganization string `maxminddb:"autonomous_system_organization"`
 }
 
-// Service performs thread-safe, in-memory MaxMind GeoLite2 lookups.
+// Service performs thread-safe, in-memory MaxMind GeoLite2 lookups with hot-reload support.
 type Service struct {
+	mu            sync.RWMutex
+	enabled       bool
 	countryReader *maxminddb.Reader
 	asnReader     *maxminddb.Reader
+	countryDBPath string
+	asnDBPath     string
 	extraDCASNs   map[uint32]struct{}
 	logger        *slog.Logger
 }
@@ -119,43 +124,128 @@ func NewService(countryDBPath, asnDBPath string, extraDCASNs []uint32, logger *s
 	}
 
 	svc := &Service{
-		extraDCASNs: extra,
-		logger:      logger,
+		enabled:       true,
+		countryDBPath: strings.TrimSpace(countryDBPath),
+		asnDBPath:     strings.TrimSpace(asnDBPath),
+		extraDCASNs:   extra,
+		logger:        logger,
 	}
 
-	if path := strings.TrimSpace(countryDBPath); path != "" {
-		r, err := maxminddb.Open(path)
-		if err != nil {
-			logger.Warn("failed to open GeoLite2 Country DB; continuing without country enrichment", "path", path, "err", err)
-		} else {
-			svc.countryReader = r
-			logger.Info("loaded GeoLite2 Country DB", "path", path)
-		}
-	}
-
-	if path := strings.TrimSpace(asnDBPath); path != "" {
-		r, err := maxminddb.Open(path)
-		if err != nil {
-			logger.Warn("failed to open GeoLite2 ASN DB; continuing without ASN enrichment", "path", path, "err", err)
-		} else {
-			svc.asnReader = r
-			logger.Info("loaded GeoLite2 ASN DB", "path", path)
-		}
-	}
-
+	svc.Reload(svc.countryDBPath, svc.asnDBPath)
 	return svc
+}
+
+// Reload opens the given Country and ASN MMDB paths and swaps the active readers atomically under lock.
+// Missing or unreadable files do not wipe out an already-loaded reader when the path is empty;
+// if a file fails to open, a warning is logged and that reader remains unchanged.
+func (s *Service) Reload(countryDBPath, asnDBPath string) (countryErr, asnErr error) {
+	if s == nil {
+		return nil, nil
+	}
+	cPath := strings.TrimSpace(countryDBPath)
+	aPath := strings.TrimSpace(asnDBPath)
+
+	var newCountry, newASN *maxminddb.Reader
+	if cPath != "" {
+		r, err := maxminddb.Open(cPath)
+		if err != nil {
+			countryErr = err
+			s.logger.Warn("failed to open GeoLite2 Country DB; continuing without country enrichment", "path", cPath, "err", err)
+		} else {
+			newCountry = r
+			s.logger.Info("loaded GeoLite2 Country DB", "path", cPath)
+		}
+	}
+	if aPath != "" {
+		r, err := maxminddb.Open(aPath)
+		if err != nil {
+			asnErr = err
+			s.logger.Warn("failed to open GeoLite2 ASN DB; continuing without ASN enrichment", "path", aPath, "err", err)
+		} else {
+			newASN = r
+			s.logger.Info("loaded GeoLite2 ASN DB", "path", aPath)
+		}
+	}
+
+	s.mu.Lock()
+	var oldCountry, oldASN *maxminddb.Reader
+	if newCountry != nil {
+		oldCountry = s.countryReader
+		s.countryReader = newCountry
+		s.countryDBPath = cPath
+	}
+	if newASN != nil {
+		oldASN = s.asnReader
+		s.asnReader = newASN
+		s.asnDBPath = aPath
+	}
+	s.mu.Unlock()
+
+	if oldCountry != nil {
+		_ = oldCountry.Close()
+	}
+	if oldASN != nil {
+		_ = oldASN.Close()
+	}
+	return countryErr, asnErr
+}
+
+// SetEnabled enables or disables lookups at runtime without closing the loaded databases.
+func (s *Service) SetEnabled(enabled bool) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.enabled = enabled
+	s.mu.Unlock()
+}
+
+// SetExtraDatacenterASNs replaces the custom datacenter ASN list at runtime.
+func (s *Service) SetExtraDatacenterASNs(asns []uint32) {
+	if s == nil {
+		return
+	}
+	extra := make(map[uint32]struct{}, len(asns))
+	for _, asn := range asns {
+		if asn > 0 {
+			extra[asn] = struct{}{}
+		}
+	}
+	s.mu.Lock()
+	s.extraDCASNs = extra
+	s.mu.Unlock()
+}
+
+// Paths returns the configured MMDB file paths.
+func (s *Service) Paths() (countryPath, asnPath string) {
+	if s == nil {
+		return "", ""
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.countryDBPath, s.asnDBPath
 }
 
 // Close releases the underlying MMDB file descriptors.
 func (s *Service) Close() error {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	c := s.countryReader
+	a := s.asnReader
+	s.countryReader = nil
+	s.asnReader = nil
+	s.mu.Unlock()
+
 	var firstErr error
-	if s.countryReader != nil {
-		if err := s.countryReader.Close(); err != nil && firstErr == nil {
+	if c != nil {
+		if err := c.Close(); err != nil && firstErr == nil {
 			firstErr = err
 		}
 	}
-	if s.asnReader != nil {
-		if err := s.asnReader.Close(); err != nil && firstErr == nil {
+	if a != nil {
+		if err := a.Close(); err != nil && firstErr == nil {
 			firstErr = err
 		}
 	}
@@ -167,9 +257,11 @@ func (s *Service) Status() Status {
 	if s == nil {
 		return Status{}
 	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	return Status{
-		CountryDBLoaded: s.countryReader != nil,
-		ASNDBLoaded:     s.asnReader != nil,
+		CountryDBLoaded: s.enabled && s.countryReader != nil,
+		ASNDBLoaded:     s.enabled && s.asnReader != nil,
 	}
 }
 
@@ -198,9 +290,19 @@ func (s *Service) Lookup(ip netip.Addr) Info {
 	var info Info
 	ipSlice := ip.AsSlice()
 
-	if s.countryReader != nil {
+	s.mu.RLock()
+	if !s.enabled {
+		s.mu.RUnlock()
+		return Info{}
+	}
+	countryReader := s.countryReader
+	asnReader := s.asnReader
+	extraDC := s.extraDCASNs
+	s.mu.RUnlock()
+
+	if countryReader != nil {
 		var rec mmdbCountryRecord
-		if err := s.countryReader.Lookup(ipSlice, &rec); err == nil {
+		if err := countryReader.Lookup(ipSlice, &rec); err == nil {
 			info.CountryCode = rec.Country.ISOCode
 			if name, ok := rec.Country.Names["en"]; ok {
 				info.CountryName = name
@@ -208,12 +310,12 @@ func (s *Service) Lookup(ip netip.Addr) Info {
 		}
 	}
 
-	if s.asnReader != nil {
+	if asnReader != nil {
 		var rec mmdbASNRecord
-		if err := s.asnReader.Lookup(ipSlice, &rec); err == nil {
+		if err := asnReader.Lookup(ipSlice, &rec); err == nil {
 			info.ASN = rec.AutonomousSystemNumber
 			info.ASOrg = rec.AutonomousSystemOrganization
-			info.IsDatacenter = s.IsDatacenterASN(rec.AutonomousSystemNumber, rec.AutonomousSystemOrganization)
+			info.IsDatacenter = isDatacenterASN(rec.AutonomousSystemNumber, rec.AutonomousSystemOrganization, extraDC)
 		}
 	}
 
@@ -222,14 +324,22 @@ func (s *Service) Lookup(ip netip.Addr) Info {
 
 // IsDatacenterASN classifies whether an ASN or its organization belongs to a cloud/datacenter/hosting provider.
 func (s *Service) IsDatacenterASN(asn uint32, org string) bool {
+	var extra map[uint32]struct{}
+	if s != nil {
+		s.mu.RLock()
+		extra = s.extraDCASNs
+		s.mu.RUnlock()
+	}
+	return isDatacenterASN(asn, org, extra)
+}
+
+func isDatacenterASN(asn uint32, org string, extraDC map[uint32]struct{}) bool {
 	if asn > 0 {
 		if _, ok := knownDatacenterASNs[asn]; ok {
 			return true
 		}
-		if s != nil {
-			if _, ok := s.extraDCASNs[asn]; ok {
-				return true
-			}
+		if _, ok := extraDC[asn]; ok {
+			return true
 		}
 	}
 	if org != "" {

@@ -1,0 +1,249 @@
+<% content_for :title, "Settings — Synapside Guard" %>
+
+<%
+  geo = @geoip.is_a?(Hash) ? @geoip : {}
+  country_loaded = geo["country_db_loaded"] == true
+  asn_loaded = geo["asn_db_loaded"] == true
+  has_key = geo["has_license_key"] == true
+  using_env_key = geo["using_env_key"] == true
+  enabled = geo.key?("enabled") ? geo["enabled"] : true
+  rigor = geo["datacenter_rigor"].presence || 0.5
+  refresh_hours = geo["refresh_interval_hours"].presence || 168
+  extra_asns = geo["datacenter_asns"].to_s
+  last_sync = geo["last_sync_at"]
+  last_error = geo["last_error"].to_s
+%>
+
+<div class="space-y-6">
+  <!-- Header -->
+  <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+    <div>
+      <h1 class="text-2xl font-semibold tracking-tight">Settings</h1>
+      <p class="text-sm text-base-content/65 mt-0.5">Configure GeoIP / ASN enrichment and automatic MaxMind GeoLite2 updates.</p>
+    </div>
+
+    <%= button_to settings_geoip_sync_path,
+          method: :post,
+          class: "btn btn-primary btn-sm h-9 px-4 gap-2",
+          data: { turbo_submits_with: "Downloading..." },
+          disabled: !has_key do %>
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" class="w-4 h-4" aria-hidden="true">
+        <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5 5 5-5M12 15V3" />
+      </svg>
+      <span>Sync &amp; Download Now</span>
+    <% end %>
+  </div>
+
+  <!-- Status Stats -->
+  <div class="stats stats-vertical sm:stats-horizontal bg-base-100 border border-base-300/80 w-full">
+    <div class="stat py-4">
+      <div class="stat-title text-xs">GeoLite2-Country DB</div>
+      <div class="stat-value text-xl font-semibold <%= country_loaded ? 'text-success' : 'text-base-content/50' %>">
+        <%= country_loaded ? "Loaded" : "Not loaded" %>
+      </div>
+      <% if geo["country_db_path"].present? %>
+        <div class="stat-desc text-[11px] font-mono truncate"><%= geo["country_db_path"] %></div>
+      <% end %>
+    </div>
+
+    <div class="stat py-4">
+      <div class="stat-title text-xs">GeoLite2-ASN DB</div>
+      <div class="stat-value text-xl font-semibold <%= asn_loaded ? 'text-success' : 'text-base-content/50' %>">
+        <%= asn_loaded ? "Loaded" : "Not loaded" %>
+      </div>
+      <% if geo["asn_db_path"].present? %>
+        <div class="stat-desc text-[11px] font-mono truncate"><%= geo["asn_db_path"] %></div>
+      <% end %>
+    </div>
+
+    <div class="stat py-4">
+      <div class="stat-title text-xs">MaxMind License Key</div>
+      <div class="stat-value text-xl font-semibold <%= has_key ? 'text-base-content' : 'text-warning' %>">
+        <%= has_key ? (geo["license_key_masked"].presence || "Configured") : "Not set" %>
+      </div>
+      <div class="stat-desc text-[11px]">
+        <%= using_env_key ? "Loaded from MAXMIND_LICENSE_KEY env" : (has_key ? "Stored in database" : "Required for auto-download") %>
+      </div>
+    </div>
+
+    <div class="stat py-4">
+      <div class="stat-title text-xs">Last Sync</div>
+      <div class="stat-value text-xl font-semibold tabular-nums">
+        <%= last_sync.present? ? format_timestamp(last_sync) : "Never" %>
+      </div>
+      <div class="stat-desc text-[11px]">Auto-refresh every <%= refresh_hours %>h</div>
+    </div>
+  </div>
+
+  <% if last_error.present? %>
+    <div role="alert" class="alert alert-error alert-soft">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="h-5 w-5 shrink-0" aria-hidden="true">
+        <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v4m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
+      </svg>
+      <div class="text-sm">
+        <span class="font-semibold">Last sync error:</span>
+        <span class="ml-1"><%= last_error %></span>
+      </div>
+    </div>
+  <% end %>
+
+  <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+    <!-- Configuration Form -->
+    <section class="lg:col-span-2 card bg-base-100 border border-base-300/80">
+      <div class="card-body space-y-4">
+        <div class="flex items-center justify-between border-b border-base-200 pb-3">
+          <div>
+            <h2 class="card-title text-base font-semibold">MaxMind GeoLite2 Configuration</h2>
+            <p class="text-xs text-base-content/60 mt-0.5">Changes are applied in memory immediately — no container restart needed.</p>
+          </div>
+          <span class="badge badge-sm <%= enabled ? 'badge-success badge-soft' : 'badge-ghost' %>">
+            <%= enabled ? "Enabled" : "Disabled" %>
+          </span>
+        </div>
+
+        <%= form_with url: settings_geoip_path, method: :patch, class: "space-y-4" do |f| %>
+          <label class="flex items-center gap-3 cursor-pointer">
+            <%= f.check_box :enabled, { checked: enabled, class: "toggle toggle-primary toggle-sm" }, "true", "false" %>
+            <div>
+              <span class="text-sm font-medium">Enable GeoIP &amp; ASN Enrichment</span>
+              <p class="text-xs text-base-content/60">Annotates traffic events, bans, and overview stats with Country, ASN, and datacenter classification.</p>
+            </div>
+          </label>
+
+          <div class="divider my-1"></div>
+
+          <div>
+            <label for="license_key" class="label text-xs font-medium text-base-content/75 pb-1">
+              MaxMind License Key
+              <% if has_key && !using_env_key %>
+                <span class="badge badge-xs badge-ghost ml-2 font-mono"><%= geo["license_key_masked"] %></span>
+              <% end %>
+            </label>
+            <%= f.password_field :license_key,
+                  id: "license_key",
+                  autocomplete: "off",
+                  placeholder: (has_key ? "Leave blank to keep current key" : "Paste your MaxMind license key"),
+                  class: "input input-sm h-9 w-full font-mono" %>
+            <p class="text-xs text-base-content/60 mt-1">
+              When <code>KMS_MASTER_KEY</code> is configured, this key is encrypted at rest with AES-256-GCM.
+            </p>
+            <% if has_key && !using_env_key %>
+              <label class="flex items-center gap-2 mt-2 cursor-pointer text-xs text-base-content/70">
+                <%= f.check_box :clear_license_key, { class: "checkbox checkbox-xs" }, "true", "false" %>
+                <span>Remove saved license key</span>
+              </label>
+            <% end %>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label for="datacenter_rigor" class="label text-xs font-medium text-base-content/75 pb-1">
+                Datacenter Rigor Multiplier
+              </label>
+              <%= f.number_field :datacenter_rigor,
+                    id: "datacenter_rigor",
+                    value: rigor,
+                    min: 0.1,
+                    max: 1.0,
+                    step: 0.05,
+                    required: true,
+                    class: "input input-sm h-9 w-full tabular-nums" %>
+              <p class="text-xs text-base-content/60 mt-1">
+                Range <code>0.1</code>–<code>1.0</code>. Default <code>0.5</code> makes thresholds 2&times; stricter for cloud/VPS/hosting IPs.
+              </p>
+            </div>
+
+            <div>
+              <label for="refresh_interval_hours" class="label text-xs font-medium text-base-content/75 pb-1">
+                Auto-Refresh Interval (hours)
+              </label>
+              <%= f.number_field :refresh_interval_hours,
+                    id: "refresh_interval_hours",
+                    value: refresh_hours,
+                    min: 1,
+                    max: 720,
+                    step: 1,
+                    required: true,
+                    class: "input input-sm h-9 w-full tabular-nums" %>
+              <p class="text-xs text-base-content/60 mt-1">
+                Default <code>168</code> (7 days). MaxMind updates GeoLite2 databases twice a week.
+              </p>
+            </div>
+          </div>
+
+          <div>
+            <label for="datacenter_asns" class="label text-xs font-medium text-base-content/75 pb-1">
+              Extra Datacenter ASNs (optional)
+            </label>
+            <%= f.text_field :datacenter_asns,
+                  id: "datacenter_asns",
+                  value: extra_asns,
+                  placeholder: "e.g. 16509, 24940, 51167 (AS prefix optional)",
+                  class: "input input-sm h-9 w-full font-mono" %>
+            <p class="text-xs text-base-content/60 mt-1">
+              Common cloud/hosting providers (AWS, GCP, Azure, Hetzner, DigitalOcean, OVH, Contabo, etc.) are already built in. Add extra ASNs separated by commas.
+            </p>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-3 pt-2">
+            <%= f.submit "Save Settings", class: "btn btn-primary btn-sm h-9 px-5" %>
+            <% if has_key %>
+              <span class="text-xs text-base-content/60">After saving a new key, click <strong>Sync &amp; Download Now</strong> to fetch the databases immediately.</span>
+            <% end %>
+          </div>
+        <% end %>
+      </div>
+    </section>
+
+    <!-- How to get a free MaxMind license key -->
+    <aside class="card bg-base-100 border border-base-300/80 h-fit">
+      <div class="card-body space-y-4">
+        <div class="border-b border-base-200 pb-3">
+          <h2 class="card-title text-base font-semibold">How to Get a Free License Key</h2>
+          <p class="text-xs text-base-content/60 mt-0.5">GeoLite2 Country &amp; ASN are 100% free from MaxMind.</p>
+        </div>
+
+        <ol class="space-y-3 text-sm text-base-content/85 list-decimal list-inside">
+          <li>
+            <strong>Create a free account</strong> at
+            <a href="https://www.maxmind.com/en/geolite2/signup" target="_blank" rel="noopener noreferrer" class="link link-primary font-medium break-all">
+              maxmind.com/en/geolite2/signup
+            </a>
+            and confirm your email address.
+          </li>
+          <li>
+            <strong>Open License Keys</strong> in your MaxMind account portal:
+            <span class="block text-xs text-base-content/65 mt-0.5">
+              Left menu &rarr; <strong>Account</strong> &rarr; <strong>Manage License Keys</strong>
+              (<a href="https://www.maxmind.com/en/accounts/current/license-key" target="_blank" rel="noopener noreferrer" class="link link-primary">direct link</a>).
+            </span>
+          </li>
+          <li>
+            Click <strong>"Generate new license key"</strong>:
+            <ul class="list-disc list-inside text-xs text-base-content/70 mt-1 space-y-0.5 pl-2">
+              <li>Enter a description (e.g. <code>Synapside Guard</code>).</li>
+              <li>Click <strong>"Confirm"</strong>.</li>
+              <li><strong>Copy the key immediately</strong> &mdash; MaxMind displays it only once.</li>
+            </ul>
+          </li>
+          <li>
+            <strong>Paste the key</strong> into the field on the left and click <strong>"Save Settings"</strong>.
+          </li>
+          <li>
+            Click <strong>"Sync &amp; Download Now"</strong> at the top right. Guard automatically downloads:
+            <ul class="list-disc list-inside text-xs text-base-content/70 mt-1 space-y-0.5 pl-2">
+              <li><code>GeoLite2-Country.mmdb</code></li>
+              <li><code>GeoLite2-ASN.mmdb</code></li>
+            </ul>
+          </li>
+        </ol>
+
+        <div class="alert alert-info alert-soft text-xs py-2.5">
+          <div>
+            <strong>Zero manual files needed.</strong> Guard stores both <code>.mmdb</code> files inside its persistent volume (<code>/var/lib/guard/geoip</code>) and refreshes them automatically in the background.
+          </div>
+        </div>
+      </div>
+    </aside>
+  </div>
+</div>

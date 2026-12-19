@@ -7,7 +7,8 @@ module ApplicationHelper
     "rules"     => { group: "Protection & Policy", title: "Detection Rules", subtitle: "Layer 1, Bot defense & scoped burst policies" },
     "allowlist" => { group: "Protection & Policy", title: "Allowlist", subtitle: "System & tenant safety exemptions" },
     "agents"    => { group: "Infrastructure & Ops", title: "Edge Agents", subtitle: "Traefik / Coolify bouncers & YAML config" },
-    "alerts"    => { group: "Infrastructure & Ops", title: "Real-Time Alerts", subtitle: "Webhook & chat notification channels" }
+    "alerts"    => { group: "Infrastructure & Ops", title: "Real-Time Alerts", subtitle: "Webhook & chat notification channels" },
+    "settings"  => { group: "Infrastructure & Ops", title: "Settings", subtitle: "GeoIP / ASN enrichment & MaxMind auto-sync" }
   }.freeze
 
   def delta_pct(current, previous)

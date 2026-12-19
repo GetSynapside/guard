@@ -13,3 +13,6 @@ var P2GeoIPSQL string
 
 //go:embed 004_p3_analytics.sql
 var P3AnalyticsSQL string
+
+//go:embed 005_geoip_settings.sql
+var GeoIPSettingsSQL string

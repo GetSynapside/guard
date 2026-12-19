@@ -28,11 +28,14 @@ services:
       ADMIN_API_KEY: ${GUARD_ADMIN_API_KEY:?Set GUARD_ADMIN_API_KEY in .env}
       BOOTSTRAP_AGENT_KEY: ${GUARD_AGENT_API_KEY:?Set GUARD_AGENT_API_KEY in .env}
       RETENTION_DAYS: "7"
-      GEOIP_COUNTRY_DB_PATH: ${GEOIP_COUNTRY_DB_PATH:-}
-      GEOIP_ASN_DB_PATH: ${GEOIP_ASN_DB_PATH:-}
+      GEOIP_DATA_DIR: ${GEOIP_DATA_DIR:-/var/lib/guard/geoip}
+      GEOIP_COUNTRY_DB_PATH: ${GEOIP_COUNTRY_DB_PATH:-/var/lib/guard/geoip/GeoLite2-Country.mmdb}
+      GEOIP_ASN_DB_PATH: ${GEOIP_ASN_DB_PATH:-/var/lib/guard/geoip/GeoLite2-ASN.mmdb}
       GEOIP_DATACENTER_RIGOR: ${GEOIP_DATACENTER_RIGOR:-0.5}
     ports:
       - "127.0.0.1:${BACKEND_PORT:-8090}:8080"
+    volumes:
+      - geoip_data:/var/lib/guard/geoip
 
   traefik:
     image: traefik:v3.2
@@ -79,3 +82,4 @@ services:
 volumes:
   pg18_data:
   dashboard_storage:
+  geoip_data:

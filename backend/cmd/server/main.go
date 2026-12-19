@@ -90,13 +90,89 @@ func main() {
 	geoipSvc := geoip.NewService(cfg.GeoIPCountryDBPath, cfg.GeoIPASNDBPath, cfg.GeoIPDatacenterASNs, logger)
 	defer geoipSvc.Close()
 
+	geoipSettingsStore := storage.NewGeoIPSettingsStorage(store, alertSecretBox, cfg.AppMode)
+	effectiveDCRigor := cfg.GeoIPDatacenterRigor
+	if rec, err := geoipSettingsStore.Get(ctx); err != nil {
+		logger.Warn("failed to load geoip_settings from DB; using defaults", "err", err)
+	} else {
+		geoipSvc.SetEnabled(rec.Enabled)
+		if asns := storage.ParseASNListString(rec.DatacenterASNs); len(asns) > 0 {
+			geoipSvc.SetExtraDatacenterASNs(asns)
+		}
+		if rec.DatacenterRigor >= 0.1 && rec.DatacenterRigor <= 1.0 {
+			effectiveDCRigor = rec.DatacenterRigor
+		}
+		// Auto-download on startup if enabled, a license key is available, and DBs are missing.
+		st := geoipSvc.Status()
+		startupKey := rec.LicenseKey
+		if startupKey == "" {
+			startupKey = cfg.MaxMindLicenseKey
+		}
+		if rec.Enabled && startupKey != "" && (!st.CountryDBLoaded || !st.ASNDBLoaded) {
+			go func(key string) {
+				syncCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+				defer cancel()
+				logger.Info("GeoLite2 databases missing; starting automatic download from MaxMind")
+				err := geoipSvc.DownloadAndReload(syncCtx, key)
+				_ = geoipSettingsStore.RecordSyncResult(syncCtx, err)
+				if err != nil {
+					logger.Warn("automatic GeoLite2 download failed", "err", err)
+				} else {
+					logger.Info("automatic GeoLite2 download completed")
+				}
+			}(startupKey)
+		}
+	}
+
+	// Periodic background GeoLite2 refresh loop.
+	go func() {
+		ticker := time.NewTicker(1 * time.Hour)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				rec, err := geoipSettingsStore.Get(ctx)
+				if err != nil || !rec.Enabled {
+					continue
+				}
+				key := rec.LicenseKey
+				if key == "" {
+					key = cfg.MaxMindLicenseKey
+				}
+				if key == "" {
+					continue
+				}
+				interval := time.Duration(rec.RefreshIntervalHours) * time.Hour
+				if interval < time.Hour {
+					interval = 168 * time.Hour
+				}
+				st := geoipSvc.Status()
+				needsSync := !st.CountryDBLoaded || !st.ASNDBLoaded || rec.LastSyncAt == nil || time.Since(*rec.LastSyncAt) >= interval
+				if !needsSync {
+					continue
+				}
+				syncCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+				err = geoipSvc.DownloadAndReload(syncCtx, key)
+				_ = geoipSettingsStore.RecordSyncResult(syncCtx, err)
+				cancel()
+				if err != nil {
+					logger.Warn("scheduled GeoLite2 refresh failed", "err", err)
+				} else {
+					logger.Info("scheduled GeoLite2 refresh completed")
+				}
+			}
+		}
+	}()
+
 	botVerifier := botverify.NewVerifier(logger)
 	if cfg.GoodBotsRefreshEnabled {
 		go botVerifier.StartRefreshLoop(ctx, cfg.GoodBotsRefreshInterval)
 	}
 	engine := analyzer.NewEngine(decisionsSvc, store.ListRules, rec, logger)
 	engine.SetBotVerifier(botVerifier)
-	engine.SetGeoIP(geoipSvc, cfg.GeoIPDatacenterRigor)
+	engine.SetGeoIP(geoipSvc, effectiveDCRigor)
 	go engine.StartEvictionLoop(ctx)
 
 	var slowAnalyzer analyzer.SlowAnalyzer = analyzer.NoopSlowAnalyzer{}
@@ -121,6 +197,7 @@ func main() {
 	srv.SetAlertManager(alertStore, alertNotifier)
 	srv.SetAnalyticsStore(store)
 	srv.SetGeoIP(geoipSvc)
+	srv.SetGeoIPSettingsManager(geoipSettingsStore, geoipSvc, cfg.MaxMindLicenseKey)
 
 	httpServer := &http.Server{
 		Addr:              cfg.ListenAddr,

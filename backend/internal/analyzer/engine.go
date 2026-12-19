@@ -84,12 +84,24 @@ func (e *Engine) SetBotVerifier(v GoodBotVerifier) {
 
 // SetGeoIP attaches a GeoIP/ASN provider and default datacenter rigor multiplier (e.g. 0.5 = 2x stricter).
 func (e *Engine) SetGeoIP(provider geoip.Provider, defaultDCRigor float64) {
+	e.mu.Lock()
 	if provider != nil {
 		e.geoip = provider
 	}
 	if defaultDCRigor > 0 && defaultDCRigor <= 1.0 {
 		e.defaultDCRigor = defaultDCRigor
 	}
+	e.mu.Unlock()
+}
+
+// SetDatacenterRigor updates the default datacenter rigor multiplier at runtime.
+func (e *Engine) SetDatacenterRigor(rigor float64) {
+	if rigor < 0.1 || rigor > 1.0 {
+		return
+	}
+	e.mu.Lock()
+	e.defaultDCRigor = rigor
+	e.mu.Unlock()
 }
 
 // StartEvictionLoop periodically purges expired in-memory windows.
@@ -380,7 +392,9 @@ func (e *Engine) effectiveThreshold(ip string, rule protocol.RuleItem, cache map
 	}
 	factor := rule.Config.DatacenterRigor
 	if factor <= 0 {
+		e.mu.RLock()
 		factor = e.defaultDCRigor
+		e.mu.RUnlock()
 	}
 	if factor <= 0 || factor >= 1.0 {
 		return rule.Threshold

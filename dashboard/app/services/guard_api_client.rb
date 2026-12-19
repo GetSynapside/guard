@@ -67,6 +67,37 @@ class GuardApiClient
     request(:post, "/v1/admin/data/purge", body: payload)
   end
 
+  def geoip_settings
+    request(:get, "/v1/admin/settings/geoip")
+  end
+
+  def update_geoip_settings(attrs)
+    request(:patch, "/v1/admin/settings/geoip", body: attrs)
+  end
+
+  def sync_geoip
+    uri = URI.parse("#{@base_url}/v1/admin/settings/geoip/sync")
+    http = Net::HTTP.new(uri.host, uri.port)
+    http.use_ssl = (uri.scheme == "https")
+    http.open_timeout = 5
+    http.read_timeout = 120
+
+    req = Net::HTTP::Post.new(uri)
+    req["Authorization"] = "Bearer #{@api_key}"
+    req["Content-Type"] = "application/json"
+    res = http.request(req)
+    parsed = res.body.present? ? JSON.parse(res.body) : {}
+    unless res.is_a?(Net::HTTPSuccess)
+      msg = parsed.is_a?(Hash) ? (parsed["error"] || "Sync failed (#{res.code})") : "Sync failed (#{res.code})"
+      raise Error.new(msg, status: res.code.to_i)
+    end
+    parsed
+  rescue Errno::ECONNREFUSED, Net::OpenTimeout, Net::ReadTimeout, SocketError
+    raise Error.new("Backend unavailable or sync timed out — verify Go Control Plane is running", status: 503)
+  rescue JSON::ParserError
+    raise Error.new("Invalid JSON response from backend", status: 502)
+  end
+
   def events(ip: nil, host: nil, blocked: nil, limit: 50)
     params = { limit: limit }
     params[:ip] = ip if ip.present?

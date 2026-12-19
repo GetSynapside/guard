@@ -21,4 +21,8 @@ Rails.application.routes.draw do
       post :test
     end
   end
+
+  get "settings", to: "settings#index", as: :settings
+  patch "settings/geoip", to: "settings#update_geoip", as: :settings_geoip
+  post "settings/geoip/sync", to: "settings#sync_geoip", as: :settings_geoip_sync
 end
