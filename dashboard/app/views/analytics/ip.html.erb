@@ -1,10 +1,12 @@
 <% content_for :title, "IP Dossier — #{@ip} — Synapside Guard" %>
 
 <div class="space-y-4">
-  <div class="flex items-center gap-3 text-xs font-mono">
-    <%= link_to "← Back to Attack Intel", analytics_attacks_path(@filters), class: "text-primary hover:underline" %>
-    <span class="text-base-content/40">|</span>
-    <%= link_to "Forensic Explorer", analytics_explorer_path(ip: @ip, range: @filters[:range] || "7d"), class: "text-base-content/75 hover:text-primary" %>
+  <div class="breadcrumbs text-sm">
+    <ul>
+      <li><%= link_to "Attack Intel", analytics_attacks_path(@filters) %></li>
+      <li><%= link_to "Forensic Explorer", analytics_explorer_path(ip: @ip, range: @filters[:range] || "7d") %></li>
+      <li class="font-mono"><%= @ip %></li>
+    </ul>
   </div>
 
   <%= render "analytics/ip_dossier" %>

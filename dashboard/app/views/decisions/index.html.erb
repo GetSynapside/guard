@@ -18,92 +18,52 @@
   auto_open_modal = params[:open] == "new" || params[:target_value].present?
 %>
 
-<div class="space-y-5" data-controller="table-filter">
-  <!-- Header & Neon CTA -->
+<div class="space-y-6" data-controller="table-filter">
+  <!-- Header -->
   <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-    <div>
-      <div class="flex flex-wrap items-center gap-2.5">
-        <h1 class="text-2xl font-bold tracking-tight">Decisions &amp; Bans</h1>
-        <span class="px-2.5 py-0.5 rounded bg-primary/15 border border-primary/30 text-primary font-mono text-sm font-semibold">DELTA::SYNC</span>
-      </div>
-      <p class="text-sm font-mono text-base-content/75 mt-1">// Monotonic revision ledger replicated to lock-free Edge RAM snapshots</p>
-    </div>
+    <h1 class="text-2xl font-semibold tracking-tight">Decisions &amp; Bans</h1>
 
-    <div>
-      <button type="button"
-              class="btn btn-primary neon-glow gap-1.5 font-mono text-sm"
-              data-action="click->modal#open"
-              data-modal-target="create-decision-modal">
-        <span>+ Create Manual Block</span>
-      </button>
+    <button type="button"
+            class="btn btn-primary btn-sm h-9 px-4"
+            data-action="click->modal#open"
+            data-modal-target="create-decision-modal">
+      Create Manual Block
+    </button>
+  </div>
+
+  <!-- Stats -->
+  <div class="stats stats-vertical sm:stats-horizontal bg-base-100 border border-base-300/80 w-full">
+    <div class="stat py-4">
+      <div class="stat-title text-xs">Enforced bans</div>
+      <div class="stat-value text-2xl font-semibold text-error tabular-nums"><%= ban_count %></div>
+    </div>
+    <div class="stat py-4">
+      <div class="stat-title text-xs">Shadow</div>
+      <div class="stat-value text-2xl font-semibold text-warning tabular-nums"><%= dry_run_count %></div>
+    </div>
+    <div class="stat py-4">
+      <div class="stat-title text-xs">Manual blocks</div>
+      <div class="stat-value text-2xl font-semibold tabular-nums"><%= manual_count %></div>
     </div>
   </div>
 
-  <!-- Stackwise Bar-Sparkline KPIs -->
-  <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
-    <div class="cyber-card p-5 flex flex-col justify-between gap-4">
-      <div>
-        <div class="flex items-center justify-between">
-          <span class="text-sm text-base-content/75">Enforced bans</span>
-          <span class="font-mono text-sm text-primary">0x403 / 0x429</span>
-        </div>
-        <div class="text-3xl font-bold tabular-nums mt-1"><%= ban_count %></div>
-      </div>
-      <div class="grid grid-cols-12 items-end gap-1.5 h-5" aria-hidden="true">
-        <% sparkline_bar_classes(ban_count, seed: 2).each_with_index do |h_cls, idx| %>
-          <span class="w-full rounded-[2px] <%= h_cls %> <%= idx == 11 ? 'bg-primary neon-glow' : 'bg-base-300' %>"></span>
-        <% end %>
-      </div>
-    </div>
-
-    <div class="cyber-card p-5 flex flex-col justify-between gap-4">
-      <div>
-        <div class="flex items-center justify-between">
-          <span class="text-sm text-base-content/75">Shadow / Dry-Run</span>
-          <span class="font-mono text-sm text-secondary">OBSERVE</span>
-        </div>
-        <div class="text-3xl font-bold tabular-nums mt-1"><%= dry_run_count %></div>
-      </div>
-      <div class="grid grid-cols-12 items-end gap-1.5 h-5" aria-hidden="true">
-        <% sparkline_bar_classes(dry_run_count, seed: 5).each_with_index do |h_cls, idx| %>
-          <span class="w-full rounded-[2px] <%= h_cls %> <%= idx == 11 ? 'bg-secondary neon-glow' : 'bg-base-300' %>"></span>
-        <% end %>
-      </div>
-    </div>
-
-    <div class="cyber-card p-5 flex flex-col justify-between gap-4">
-      <div>
-        <div class="flex items-center justify-between">
-          <span class="text-sm text-base-content/75">Operator blocks</span>
-          <span class="font-mono text-sm text-accent">MANUAL</span>
-        </div>
-        <div class="text-3xl font-bold tabular-nums mt-1"><%= manual_count %></div>
-      </div>
-      <div class="grid grid-cols-12 items-end gap-1.5 h-5" aria-hidden="true">
-        <% sparkline_bar_classes(manual_count, seed: 7).each_with_index do |h_cls, idx| %>
-          <span class="w-full rounded-[2px] <%= h_cls %> <%= idx == 11 ? 'bg-accent neon-glow' : 'bg-base-300' %>"></span>
-        <% end %>
-      </div>
-    </div>
-  </div>
-
-  <!-- Filter Tabs & Tactical Search Pill -->
+  <!-- Filter Tabs & Search -->
   <div class="flex flex-col md:flex-row md:items-center justify-between gap-3">
-    <nav aria-label="Decision category filter" class="tabs tabs-box bg-base-100 border border-base-300 p-1 overflow-x-auto flex-nowrap">
-      <%= link_to "All (#{all_decisions.size})", decisions_path, class: "tab font-mono text-sm font-medium whitespace-nowrap #{active_filter.blank? ? 'tab-active text-primary' : ''}" %>
-      <%= link_to "Active Bans (#{ban_count})", decisions_path(filter: "ban"), class: "tab font-mono text-sm font-medium whitespace-nowrap #{active_filter == 'ban' ? 'tab-active text-primary' : ''}" %>
-      <%= link_to "Shadow (#{dry_run_count})", decisions_path(filter: "dry_run"), class: "tab font-mono text-sm font-medium whitespace-nowrap #{active_filter == 'dry_run' ? 'tab-active text-primary' : ''}" %>
-      <%= link_to "Manual (#{manual_count})", decisions_path(filter: "manual"), class: "tab font-mono text-sm font-medium whitespace-nowrap #{active_filter == 'manual' ? 'tab-active text-primary' : ''}" %>
+    <nav aria-label="Decision category filter" class="tabs tabs-box tabs-sm p-0.5 overflow-x-auto flex-nowrap w-fit">
+      <%= link_to "All (#{all_decisions.size})", decisions_path, class: "tab whitespace-nowrap px-3 #{active_filter.blank? ? 'tab-active bg-base-100 text-base-content' : 'text-base-content/60 hover:text-base-content'}" %>
+      <%= link_to "Active (#{ban_count})", decisions_path(filter: "ban"), class: "tab whitespace-nowrap px-3 #{active_filter == 'ban' ? 'tab-active bg-base-100 text-base-content' : 'text-base-content/60 hover:text-base-content'}" %>
+      <%= link_to "Shadow (#{dry_run_count})", decisions_path(filter: "dry_run"), class: "tab whitespace-nowrap px-3 #{active_filter == 'dry_run' ? 'tab-active bg-base-100 text-base-content' : 'text-base-content/60 hover:text-base-content'}" %>
+      <%= link_to "Manual (#{manual_count})", decisions_path(filter: "manual"), class: "tab whitespace-nowrap px-3 #{active_filter == 'manual' ? 'tab-active bg-base-100 text-base-content' : 'text-base-content/60 hover:text-base-content'}" %>
     </nav>
 
-    <div class="w-full md:w-80">
-      <label class="input w-full bg-base-100 border-base-300 flex items-center gap-2 font-mono text-sm">
-        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" class="w-4 h-4 text-primary shrink-0" aria-hidden="true">
+    <div class="w-full md:w-72">
+      <label class="input input-sm w-full flex items-center gap-2 bg-base-100 border-base-300/80">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" class="w-4 h-4 opacity-50 shrink-0" aria-hidden="true">
           <circle cx="11" cy="11" r="7" />
           <path stroke-linecap="round" d="M20 20l-3.5-3.5" />
         </svg>
         <input type="search"
-               placeholder="grep target, cidr, reason..."
+               placeholder="Search IP, CIDR, or reason..."
                aria-label="Filter decisions table"
                data-table-filter-target="input"
                data-action="input->table-filter#filter" />
@@ -116,12 +76,9 @@
           class="modal"
           aria-labelledby="create-decision-title"
           data-auto-open="<%= auto_open_modal ? 'true' : 'false' %>">
-    <div class="modal-box bg-base-100 border border-base-300 max-w-lg">
-      <div class="flex items-center justify-between pb-3 border-b border-base-300">
-        <div>
-          <h2 id="create-decision-title" class="font-bold text-lg">Create Manual Block</h2>
-          <p class="text-sm font-mono text-base-content/75">// Checked against Mandatory Allowlist Barrier</p>
-        </div>
+    <div class="modal-box max-w-lg">
+      <div class="flex items-start justify-between pb-3 border-b border-base-200">
+        <h2 id="create-decision-title" class="font-semibold text-lg">Create Manual Block</h2>
         <form method="dialog">
           <button class="btn btn-sm btn-circle btn-ghost" aria-label="Close modal">✕</button>
         </form>
@@ -129,122 +86,121 @@
 
       <%= form_with url: decisions_path, method: :post, class: "space-y-4 pt-4" do |f| %>
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <fieldset class="fieldset">
-            <legend class="fieldset-legend text-sm font-mono">Target Type</legend>
+          <div>
+            <label for="dec_target_type" class="label text-xs font-medium text-base-content/70 pb-1">Target Type</label>
             <%= f.select :target_type,
                   [["IP Address", "ip"], ["CIDR Subnet", "cidr"], ["Domain", "domain"]],
                   { selected: params[:target_type].presence || "ip" },
-                  class: "select w-full bg-base-200 text-sm" %>
-          </fieldset>
+                  id: "dec_target_type",
+                  class: "select select-sm h-9 w-full" %>
+          </div>
 
-          <fieldset class="fieldset sm:col-span-2">
-            <legend class="fieldset-legend text-sm font-mono">Target Value</legend>
+          <div class="sm:col-span-2">
+            <label for="dec_target_value" class="label text-xs font-medium text-base-content/70 pb-1">Target Value</label>
             <%= f.text_field :target_value,
+                  id: "dec_target_value",
                   value: params[:target_value],
                   required: true,
                   placeholder: "203.0.113.45 or 198.51.100.0/24",
-                  class: "input w-full font-mono bg-base-200/70 text-sm" %>
-          </fieldset>
+                  class: "input input-sm h-9 w-full font-mono text-xs" %>
+          </div>
         </div>
 
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <fieldset class="fieldset">
-            <legend class="fieldset-legend text-sm font-mono">HTTP Code</legend>
-            <%= f.select :status_code, [["403 Forbidden", 403], ["429 Too Many Requests", 429]], {}, class: "select w-full bg-base-200 text-sm" %>
-          </fieldset>
+          <div>
+            <label for="dec_status_code" class="label text-xs font-medium text-base-content/70 pb-1">HTTP Status</label>
+            <%= f.select :status_code, [["403 Forbidden", 403], ["429 Too Many Requests", 429]], {}, id: "dec_status_code", class: "select select-sm h-9 w-full" %>
+          </div>
 
-          <fieldset class="fieldset">
-            <legend class="fieldset-legend text-sm font-mono">TTL (seconds, 0=perm)</legend>
-            <%= f.number_field :duration_sec, value: 3600, min: 0, class: "input w-full font-mono bg-base-200/70 text-sm" %>
-          </fieldset>
+          <div>
+            <label for="dec_duration_sec" class="label text-xs font-medium text-base-content/70 pb-1">Duration (s, 0 = perm)</label>
+            <%= f.number_field :duration_sec, id: "dec_duration_sec", value: 3600, min: 0, class: "input input-sm h-9 w-full font-mono text-xs" %>
+          </div>
         </div>
 
         <%= f.hidden_field :reason, value: "manual" %>
 
-        <div class="modal-action pt-2 border-t border-base-300">
-          <button type="button" class="btn btn-ghost font-mono text-sm" data-action="click->modal#close">Cancel</button>
-          <%= f.submit "Ban Target", class: "btn btn-primary neon-glow font-mono text-sm" %>
+        <div class="modal-action pt-3 border-t border-base-200">
+          <button type="button" class="btn btn-sm btn-ghost" data-action="click->modal#close">Cancel</button>
+          <%= f.submit "Ban Target", class: "btn btn-sm btn-primary" %>
         </div>
       <% end %>
     </div>
     <form method="dialog" class="modal-backdrop"><button>close</button></form>
   </dialog>
 
-  <!-- Decisions Ledger Table -->
-  <div class="cyber-card overflow-hidden">
+  <!-- Decisions Table -->
+  <div class="card bg-base-100 border border-base-300/80 overflow-hidden">
     <% if filtered_decisions.empty? %>
-      <div class="py-12 px-6 text-center space-y-2">
-        <div class="text-base font-semibold text-base-content/90">No decisions recorded in this slice</div>
-        <p class="text-sm font-mono text-base-content/75 max-w-md mx-auto">Layer 1 behavioral detections and manual blocks stream here with cursor revisions.</p>
-      </div>
+      <div class="py-14 px-6 text-center text-sm text-base-content/70">No decisions recorded in this view.</div>
     <% else %>
       <div tabindex="0" role="region" aria-label="Active and Recent Decisions" class="overflow-x-auto">
         <table class="table">
           <thead>
-            <tr class="border-b border-base-300 bg-base-200/50 font-mono text-sm uppercase text-base-content/75">
+            <tr class="text-xs font-medium text-base-content/70 border-b border-base-200">
               <th>Rev</th>
               <th>Target</th>
               <th>Verdict</th>
-              <th>HTTP</th>
-              <th>Trigger</th>
-              <th>TTL / Expiry</th>
-              <th class="text-right">Control</th>
+              <th>Status</th>
+              <th>Reason</th>
+              <th>Expires</th>
+              <th class="text-right"></th>
             </tr>
           </thead>
           <tbody>
             <% filtered_decisions.each do |d| %>
-              <tr class="hover:bg-base-200/45 border-b border-base-300/60" data-table-filter-target="item">
-                <td class="font-mono text-sm text-primary">#<%= d["revision_id"] %></td>
-                <th scope="row" class="font-mono text-sm font-semibold">
+              <tr class="hover:bg-base-200/30 border-b border-base-200/70 last:border-b-0" data-table-filter-target="item">
+                <td class="font-mono text-xs text-base-content/70">#<%= d["revision_id"] %></td>
+                <th scope="row" class="font-mono text-sm font-medium">
                   <div class="flex items-center gap-2">
                     <% if d["target_type"] == "ip" %>
                       <%= link_to d["target_value"], traffic_path(ip: d["target_value"]), class: "hover:text-primary hover:underline" %>
                     <% else %>
                       <span><%= d["target_value"] %></span>
                     <% end %>
-                    <span class="badge badge-ghost uppercase font-mono"><%= d["target_type"] %></span>
+                    <span class="badge badge-ghost badge-xs uppercase font-sans"><%= d["target_type"] %></span>
                     <% if d["scope"] == "global" %>
-                      <span class="badge badge-secondary badge-soft font-mono">GLOBAL</span>
+                      <span class="badge badge-info badge-soft badge-xs font-sans">Global</span>
                     <% end %>
                   </div>
                   <%= geoip_badge(d) %>
                 </th>
                 <td>
                   <% if d["dry_run"] %>
-                    <span class="badge badge-secondary badge-soft font-mono">SHADOW</span>
+                    <span class="badge badge-warning badge-soft badge-sm">Shadow</span>
                   <% elsif d["action"] == "ban" %>
-                    <span class="badge badge-primary badge-soft font-mono">BAN</span>
+                    <span class="badge badge-error badge-soft badge-sm">Ban</span>
                   <% else %>
-                    <span class="badge badge-ghost font-mono">UNBAN</span>
+                    <span class="badge badge-ghost badge-sm">Unban</span>
                   <% end %>
                 </td>
-                <td><span class="badge <%= http_status_badge_class(d["status_code"]) %> font-mono"><%= d["status_code"] %></span></td>
-                <td class="font-mono text-sm text-base-content/90"><%= d["reason"] %></td>
-                <td class="text-sm font-mono text-base-content/75 whitespace-nowrap">
+                <td><span class="badge badge-sm <%= http_status_badge_class(d["status_code"]) %> font-mono"><%= d["status_code"] %></span></td>
+                <td class="font-mono text-xs text-base-content/75"><%= d["reason"] %></td>
+                <td class="text-xs text-base-content/65 whitespace-nowrap">
                   <% if d["expires_at"].present? %>
                     <span><%= format_timestamp(d["expires_at"]) %></span>
                     <% if (rel = format_relative_time(d["expires_at"])) %>
-                      <span class="text-primary ml-1">(<%= rel %>)</span>
+                      <span class="text-base-content/45 ml-1">(<%= rel %>)</span>
                     <% end %>
                   <% else %>
-                    <span class="text-secondary">PERMANENT</span>
+                    <span class="text-base-content/70">Permanent</span>
                   <% end %>
                 </td>
                 <td class="text-right">
                   <% if d["action"] == "ban" && d["scope"] == "tenant" %>
                     <button type="button"
-                            class="btn btn-sm bg-base-200 hover:border-primary/60 border border-base-300 font-mono"
+                            class="btn btn-ghost btn-xs text-base-content/70 hover:text-error"
                             data-action="click->modal#open"
                             data-modal-target="unban-modal-<%= d["id"] %>">
                       Unban
                     </button>
                     <dialog id="unban-modal-<%= d["id"] %>" class="modal text-left" aria-labelledby="unban-title-<%= d["id"] %>">
-                      <div class="modal-box bg-base-100 border border-base-300">
-                        <h3 id="unban-title-<%= d["id"] %>" class="font-bold text-lg">Confirm Target Eviction</h3>
-                        <p class="py-3 text-sm">Evict ban for <span class="font-mono font-semibold text-primary"><%= d["target_value"] %></span>? Edge bouncers will drop it from RAM on next delta sync.</p>
+                      <div class="modal-box">
+                        <h3 id="unban-title-<%= d["id"] %>" class="font-semibold text-lg">Confirm Unban</h3>
+                        <p class="py-3 text-sm text-base-content/75">Remove ban for <span class="font-mono font-semibold text-base-content"><%= d["target_value"] %></span>? Edge bouncers will drop it from RAM on the next sync.</p>
                         <div class="modal-action">
-                          <form method="dialog"><button class="btn btn-sm font-mono" autofocus>Cancel</button></form>
-                          <%= button_to "Confirm Unban", decision_path(d["id"]), method: :delete, class: "btn btn-error btn-sm font-mono" %>
+                          <form method="dialog"><button class="btn btn-sm btn-ghost" autofocus>Cancel</button></form>
+                          <%= button_to "Confirm Unban", decision_path(d["id"]), method: :delete, class: "btn btn-error btn-sm" %>
                         </div>
                       </div>
                       <form method="dialog" class="modal-backdrop"><button>close</button></form>
@@ -256,8 +212,8 @@
           </tbody>
         </table>
       </div>
-      <div class="hidden py-8 px-6 text-center text-sm font-mono text-base-content/75" data-table-filter-target="empty">
-        // 0 matching records in ledger
+      <div class="hidden py-8 px-6 text-center text-sm text-base-content/70" data-table-filter-target="empty">
+        No matching decisions.
       </div>
     <% end %>
   </div>

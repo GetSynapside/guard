@@ -10,120 +10,106 @@
   countries = Array(a["top_countries"])
   targeted = Array(a["targeted_endpoints"])
   ua_cats = Array(a["ua_categories"])
-  uas = Array(a["top_user_agents"])
   dc_split = [
     { "key" => "datacenter", "label" => "Datacenter / Cloud", "total" => a["datacenter_blocked"].to_i, "color" => "warning" },
     { "key" => "residential", "label" => "Residential / ISP", "total" => a["residential_blocked"].to_i, "color" => "primary" }
   ]
 %>
 
-<div class="space-y-5">
+<div class="space-y-6">
   <%= render "analytics/nav_and_filters", active_tab: :attacks, facets: a["facets"] %>
 
-  <!-- Row 1: Attack Summary KPIs -->
-  <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
-    <div class="cyber-card p-4 space-y-1">
-      <div class="text-xs font-mono text-base-content/70">Blocked Requests</div>
-      <div class="text-3xl font-bold tabular-nums text-secondary"><%= number_with_delimiter(a["total_blocked"].to_i) %></div>
-      <div class="text-xs font-mono text-base-content/60">mitigated at edge RAM</div>
+  <!-- Summary Stats -->
+  <div class="stats stats-vertical sm:stats-horizontal bg-base-100 border border-base-300/80 w-full">
+    <div class="stat py-4">
+      <div class="stat-title text-xs">Blocked Requests</div>
+      <div class="stat-value text-2xl font-semibold text-error tabular-nums"><%= number_with_delimiter(a["total_blocked"].to_i) %></div>
     </div>
-    <div class="cyber-card p-4 space-y-1">
-      <div class="text-xs font-mono text-base-content/70">Enforced Bans Issued</div>
-      <div class="text-3xl font-bold tabular-nums text-error"><%= number_with_delimiter(a["total_decisions"].to_i) %></div>
-      <div class="text-xs font-mono text-base-content/60">active &amp; historical in window</div>
+    <div class="stat py-4">
+      <div class="stat-title text-xs">Bans Issued</div>
+      <div class="stat-value text-2xl font-semibold tabular-nums"><%= number_with_delimiter(a["total_decisions"].to_i) %></div>
     </div>
-    <div class="cyber-card p-4 space-y-1">
-      <div class="text-xs font-mono text-base-content/70">Shadow / Dry-Run Hits</div>
-      <div class="text-3xl font-bold tabular-nums text-accent"><%= number_with_delimiter(a["shadow_decisions"].to_i) %></div>
-      <div class="text-xs font-mono text-base-content/60">observed without dropping</div>
+    <div class="stat py-4">
+      <div class="stat-title text-xs">Shadow Hits</div>
+      <div class="stat-value text-2xl font-semibold text-warning tabular-nums"><%= number_with_delimiter(a["shadow_decisions"].to_i) %></div>
     </div>
-    <div class="cyber-card p-4 space-y-1">
-      <div class="text-xs font-mono text-base-content/70">Datacenter Traffic</div>
-      <div class="text-3xl font-bold tabular-nums text-warning"><%= number_with_delimiter(a["datacenter_blocked"].to_i) %></div>
-      <div class="text-xs font-mono text-base-content/60">of <%= number_with_delimiter(a["datacenter_requests"].to_i) %> cloud reqs</div>
+    <div class="stat py-4">
+      <div class="stat-title text-xs">Datacenter Blocked</div>
+      <div class="stat-value text-2xl font-semibold tabular-nums"><%= number_with_delimiter(a["datacenter_blocked"].to_i) %></div>
     </div>
   </div>
 
-  <!-- Row 2: Block Type / Triggering Rule Attribution + Attack Timeline -->
-  <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
-    <div class="lg:col-span-5 cyber-card p-5 space-y-3">
-      <div>
-        <h2 class="text-base font-semibold">Rules &amp; Block Types Causing Mitigation</h2>
-        <p class="text-xs font-mono text-base-content/70">Exact rule that triggered each ban/block — click to filter</p>
-      </div>
-      <% if reasons.empty? %>
-        <div class="py-8 text-center text-sm font-mono text-base-content/60">No blocks or rule triggers in window</div>
-      <% else %>
-        <% max_r = [reasons.map { |r| r["total"].to_i }.max.to_i, 1].max %>
-        <div class="space-y-2.5">
-          <% reasons.each do |r| %>
-            <div class="space-y-1">
-              <div class="flex items-center justify-between text-xs font-mono gap-2">
-                <%= link_to analytics_attacks_path(@filters.merge(rule: r["key"])), class: "badge badge-sm #{rule_reason_badge_class(r['key'])} hover:opacity-80" do %>
-                  <%= r["key"] %>
-                <% end %>
-                <span class="tabular-nums font-semibold">
-                  <%= number_with_delimiter(r["total"].to_i) %>
-                  <% if r["unique_ips"].to_i > 0 %>
-                    <span class="text-base-content/60 font-normal">· <%= r["unique_ips"].to_i %> bans</span>
+  <!-- Block Reasons + Attack Timeline -->
+  <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+    <div class="lg:col-span-5 card bg-base-100 border border-base-300/80">
+      <div class="card-body p-5 gap-3">
+        <h2 class="text-sm font-semibold">Rules Triggered</h2>
+        <% if reasons.empty? %>
+          <div class="py-8 text-center text-sm text-base-content/70">No rule triggers in window.</div>
+        <% else %>
+          <% max_r = [reasons.map { |r| r["total"].to_i }.max.to_i, 1].max %>
+          <div class="space-y-3">
+            <% reasons.each do |r| %>
+              <div class="space-y-1">
+                <div class="flex items-center justify-between text-xs gap-2">
+                  <%= link_to analytics_attacks_path(@filters.merge(rule: r["key"])), class: "font-mono hover:text-primary hover:underline truncate" do %>
+                    <%= r["key"] %>
                   <% end %>
-                  <span class="text-base-content/60 font-normal">(<%= r["share_pct"] %>%)</span>
-                </span>
+                  <span class="font-mono tabular-nums text-base-content/70 shrink-0">
+                    <%= number_with_delimiter(r["total"].to_i) %> (<%= r["share_pct"] %>%)
+                  </span>
+                </div>
+                <progress class="progress progress-error w-full h-1.5" value="<%= r['total'].to_i %>" max="<%= max_r %>"></progress>
               </div>
-              <progress class="progress progress-secondary w-full h-1.5" value="<%= r['total'].to_i %>" max="<%= max_r %>"></progress>
-            </div>
-          <% end %>
-        </div>
-      <% end %>
+            <% end %>
+          </div>
+        <% end %>
+      </div>
     </div>
 
-    <div class="lg:col-span-7 cyber-card p-5 space-y-3"
+    <div class="lg:col-span-7 card bg-base-100 border border-base-300/80"
          data-controller="chart"
          data-chart-mode-value="timeseries"
          data-chart-height-value="240"
          data-chart-zoom-url-value="<%= analytics_attacks_path(@filters.except(:from, :to, :range)) %>"
          data-chart-series-value="<%= ts_json %>">
-      <div class="flex items-center justify-between gap-2">
-        <div>
-          <h2 class="text-base font-semibold">Attack Wave &amp; Enforcement Timeline</h2>
-          <p class="text-xs font-mono text-base-content/70">Red dots mark ban decisions issued during each bucket</p>
-        </div>
+      <div class="card-body p-5 gap-3">
+        <h2 class="text-sm font-semibold">Attack Wave Timeline</h2>
+        <div class="w-full min-h-[240px]" data-chart-target="canvas"></div>
       </div>
-      <div class="w-full min-h-[240px]" data-chart-target="canvas"></div>
     </div>
   </div>
 
-  <!-- Row 3: Top Offending IPs & Layer-2 /24 Subnets -->
-  <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
-    <div class="cyber-card overflow-hidden">
-      <div class="px-5 py-4 border-b border-base-300">
-        <h2 class="text-base font-semibold">Top Offending Source IPs</h2>
-        <p class="text-xs font-mono text-base-content/70">Click an IP to open its Forensic Dossier</p>
+  <!-- Offending IPs & Subnets -->
+  <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+    <div class="card bg-base-100 border border-base-300/80 overflow-hidden">
+      <div class="px-5 py-4">
+        <h2 class="text-sm font-semibold">Top Offending IPs</h2>
       </div>
       <% if ips.empty? %>
-        <div class="py-8 text-center text-sm font-mono text-base-content/60">No offending IPs in window</div>
+        <div class="py-8 text-center text-sm text-base-content/70 border-t border-base-200">No offending IPs in window.</div>
       <% else %>
         <div class="overflow-x-auto">
           <table class="table table-sm">
             <thead>
-              <tr class="bg-base-200/50 font-mono text-xs uppercase text-base-content/70">
+              <tr class="text-xs font-medium text-base-content/70 border-b border-base-200">
                 <th>IP Address</th>
                 <th class="text-right">Blocked</th>
-                <th class="text-right">4xx Susp</th>
-                <th class="text-right">Action</th>
+                <th class="text-right">4xx</th>
+                <th class="text-right"></th>
               </tr>
             </thead>
             <tbody>
               <% ips.each do |ip| %>
-                <tr class="hover:bg-base-200/45">
+                <tr class="hover:bg-base-200/30 border-b border-base-200/70 last:border-b-0">
                   <td class="font-mono text-sm">
-                    <%= link_to ip["key"], analytics_ip_path(ip: ip["key"], range: @filters[:range] || "7d"), class: "text-primary font-semibold hover:underline" %>
+                    <%= link_to ip["key"], analytics_ip_path(ip: ip["key"], range: @filters[:range] || "7d"), class: "hover:text-primary hover:underline font-medium" %>
                     <%= geoip_badge(ip) %>
                   </td>
-                  <td class="text-right font-mono tabular-nums text-secondary font-semibold"><%= number_with_delimiter(ip["blocked"].to_i) %></td>
-                  <td class="text-right font-mono tabular-nums text-warning"><%= number_with_delimiter(ip["status_4xx"].to_i) %></td>
+                  <td class="text-right font-mono tabular-nums text-error"><%= number_with_delimiter(ip["blocked"].to_i) %></td>
+                  <td class="text-right font-mono tabular-nums text-base-content/60"><%= number_with_delimiter(ip["status_4xx"].to_i) %></td>
                   <td class="text-right whitespace-nowrap">
-                    <%= link_to "Ban", decisions_path(open: "new", target_type: "ip", target_value: ip["key"]), class: "btn btn-xs bg-base-200 border border-base-300 font-mono hover:border-error/60" %>
+                    <%= link_to "Ban", decisions_path(open: "new", target_type: "ip", target_value: ip["key"]), class: "btn btn-ghost btn-xs text-base-content/65 hover:text-error" %>
                   </td>
                 </tr>
               <% end %>
@@ -133,35 +119,34 @@
       <% end %>
     </div>
 
-    <div class="cyber-card overflow-hidden">
-      <div class="px-5 py-4 border-b border-base-300">
-        <h2 class="text-base font-semibold">Layer-2 /24 &amp; /48 Attack Subnets</h2>
-        <p class="text-xs font-mono text-base-content/70">Distributed low-and-slow botnets grouped by CIDR prefix</p>
+    <div class="card bg-base-100 border border-base-300/80 overflow-hidden">
+      <div class="px-5 py-4">
+        <h2 class="text-sm font-semibold">Attack Subnets (/24 &amp; /48)</h2>
       </div>
       <% if subnets.empty? %>
-        <div class="py-8 text-center text-sm font-mono text-base-content/60">No suspicious subnet clusters detected</div>
+        <div class="py-8 text-center text-sm text-base-content/70 border-t border-base-200">No subnet clusters detected.</div>
       <% else %>
         <div class="overflow-x-auto">
           <table class="table table-sm">
             <thead>
-              <tr class="bg-base-200/50 font-mono text-xs uppercase text-base-content/70">
+              <tr class="text-xs font-medium text-base-content/70 border-b border-base-200">
                 <th>Subnet</th>
                 <th class="text-right">IPs</th>
                 <th class="text-right">Blocked</th>
-                <th class="text-right">Action</th>
+                <th class="text-right"></th>
               </tr>
             </thead>
             <tbody>
               <% subnets.each do |sn| %>
-                <tr class="hover:bg-base-200/45">
+                <tr class="hover:bg-base-200/30 border-b border-base-200/70 last:border-b-0">
                   <td class="font-mono text-sm">
-                    <%= link_to sn["key"], analytics_explorer_path(@filters.merge(ip: sn["key"])), class: "text-accent font-semibold hover:underline" %>
-                    <% if sn["is_datacenter"] %><span class="badge badge-xs badge-warning badge-soft ml-1">DC</span><% end %>
+                    <%= link_to sn["key"], analytics_explorer_path(@filters.merge(ip: sn["key"])), class: "hover:text-primary hover:underline font-medium" %>
+                    <% if sn["is_datacenter"] %><span class="badge badge-xs badge-warning badge-soft ml-1 font-sans">DC</span><% end %>
                   </td>
                   <td class="text-right font-mono tabular-nums"><%= sn["unique_ips"].to_i %></td>
-                  <td class="text-right font-mono tabular-nums text-secondary"><%= number_with_delimiter(sn["blocked"].to_i) %></td>
+                  <td class="text-right font-mono tabular-nums text-error"><%= number_with_delimiter(sn["blocked"].to_i) %></td>
                   <td class="text-right">
-                    <%= link_to "Ban CIDR", decisions_path(open: "new", target_type: "cidr", target_value: sn["key"]), class: "btn btn-xs bg-base-200 border border-base-300 font-mono hover:border-error/60" %>
+                    <%= link_to "Ban CIDR", decisions_path(open: "new", target_type: "cidr", target_value: sn["key"]), class: "btn btn-ghost btn-xs text-base-content/65 hover:text-error" %>
                   </td>
                 </tr>
               <% end %>
@@ -172,111 +157,113 @@
     </div>
   </div>
 
-  <!-- Row 4: UA Profiler, DC vs Residential, GeoIP Countries & ASNs -->
-  <div class="grid grid-cols-1 lg:grid-cols-3 gap-5">
-    <div class="cyber-card p-5 space-y-3">
-      <h2 class="text-base font-semibold">User-Agent &amp; AI Bot Profiler</h2>
-      <div class="flex flex-col items-center gap-3">
-        <div data-controller="chart"
-             data-chart-mode-value="donut"
-             data-chart-label-value="UA Category"
-             data-chart-height-value="150"
-             data-chart-filter-url-value="<%= analytics_attacks_path(@filters.except(:ua_category)) %>"
-             data-chart-filter-param-value="ua_category"
-             data-chart-series-value="<%= ua_cats.to_json %>"></div>
-        <div class="w-full space-y-1.5 text-xs font-mono">
-          <% ua_cats.each do |c| %>
-            <div class="flex justify-between items-center">
-              <%= link_to c["label"], analytics_attacks_path(@filters.merge(ua_category: c["key"])), class: "hover:text-primary hover:underline" %>
-              <span class="tabular-nums"><%= number_with_delimiter(c["total"].to_i) %> (<%= c["share_pct"] %>%)</span>
-            </div>
-          <% end %>
-        </div>
-      </div>
-    </div>
-
-    <div class="cyber-card p-5 space-y-3">
-      <h2 class="text-base font-semibold">Datacenter vs Residential Drops</h2>
-      <div class="flex flex-col items-center gap-3">
-        <div data-controller="chart"
-             data-chart-mode-value="donut"
-             data-chart-label-value="Network"
-             data-chart-height-value="150"
-             data-chart-series-value="<%= dc_split.to_json %>"></div>
-        <div class="w-full space-y-1 text-xs font-mono">
-          <div class="flex justify-between"><span class="text-warning font-semibold">Datacenter / Cloud</span><span><%= number_with_delimiter(a["datacenter_blocked"].to_i) %></span></div>
-          <div class="flex justify-between"><span class="text-primary font-semibold">Residential / ISP</span><span><%= number_with_delimiter(a["residential_blocked"].to_i) %></span></div>
-        </div>
-      </div>
-      <% if asns.any? %>
-        <div class="pt-3 border-t border-base-300 space-y-1 text-xs font-mono">
-          <div class="uppercase text-base-content/60 mb-1">// Top ASNs</div>
-          <% asns.first(4).each do |asn| %>
-            <div class="flex justify-between gap-2">
-              <%= link_to "#{asn['key']} #{truncate(asn['as_org'].to_s, length: 18)}", analytics_attacks_path(@filters.merge(asn: asn["asn"])), class: "truncate hover:text-primary" %>
-              <span class="shrink-0 text-secondary"><%= number_with_delimiter(asn["blocked"].to_i) %></span>
-            </div>
-          <% end %>
-        </div>
-      <% end %>
-    </div>
-
-    <div class="cyber-card p-5 space-y-3">
-      <h2 class="text-base font-semibold">Top Source Countries (GeoIP)</h2>
-      <% if countries.empty? %>
-        <div class="py-8 text-center text-sm font-mono text-base-content/60">Enable GeoIP MMDB to populate country telemetry</div>
-      <% else %>
-        <% max_c = [countries.map { |c| c["blocked"].to_i }.max.to_i, 1].max %>
-        <div class="space-y-2">
-          <% countries.each do |c| %>
-            <div class="space-y-0.5 text-xs font-mono">
-              <div class="flex justify-between">
-                <%= link_to c["key"], analytics_attacks_path(@filters.merge(country: c["key"])), class: "font-semibold text-primary hover:underline" %>
-                <span><%= number_with_delimiter(c["blocked"].to_i) %> drops · <%= c["unique_ips"].to_i %> IPs</span>
+  <!-- UA Profiler, Network Split & Countries -->
+  <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+    <div class="card bg-base-100 border border-base-300/80">
+      <div class="card-body p-5 gap-3">
+        <h2 class="text-sm font-semibold">Client Categories</h2>
+        <div class="flex flex-col items-center gap-3">
+          <div data-controller="chart"
+               data-chart-mode-value="donut"
+               data-chart-label-value="UA Category"
+               data-chart-height-value="144"
+               data-chart-filter-url-value="<%= analytics_attacks_path(@filters.except(:ua_category)) %>"
+               data-chart-filter-param-value="ua_category"
+               data-chart-series-value="<%= ua_cats.to_json %>"></div>
+          <div class="w-full space-y-1.5 text-xs">
+            <% ua_cats.each do |c| %>
+              <div class="flex justify-between items-center">
+                <%= link_to c["label"], analytics_attacks_path(@filters.merge(ua_category: c["key"])), class: "hover:text-primary hover:underline" %>
+                <span class="font-mono tabular-nums text-base-content/70"><%= number_with_delimiter(c["total"].to_i) %> (<%= c["share_pct"] %>%)</span>
               </div>
-              <progress class="progress progress-primary w-full h-1.5" value="<%= c['blocked'].to_i %>" max="<%= max_c %>"></progress>
-            </div>
-          <% end %>
+            <% end %>
+          </div>
         </div>
-      <% end %>
+      </div>
+    </div>
+
+    <div class="card bg-base-100 border border-base-300/80">
+      <div class="card-body p-5 gap-3">
+        <h2 class="text-sm font-semibold">Network Origin</h2>
+        <div class="flex flex-col items-center gap-3">
+          <div data-controller="chart"
+               data-chart-mode-value="donut"
+               data-chart-label-value="Network"
+               data-chart-height-value="144"
+               data-chart-series-value="<%= dc_split.to_json %>"></div>
+          <div class="w-full space-y-1 text-xs">
+            <div class="flex justify-between"><span>Datacenter / Cloud</span><span class="font-mono tabular-nums text-base-content/70"><%= number_with_delimiter(a["datacenter_blocked"].to_i) %></span></div>
+            <div class="flex justify-between"><span>Residential / ISP</span><span class="font-mono tabular-nums text-base-content/70"><%= number_with_delimiter(a["residential_blocked"].to_i) %></span></div>
+          </div>
+        </div>
+        <% if asns.any? %>
+          <div class="pt-3 border-t border-base-200 space-y-1 text-xs">
+            <% asns.first(4).each do |asn| %>
+              <div class="flex justify-between gap-2">
+                <%= link_to "#{asn['key']} #{truncate(asn['as_org'].to_s, length: 18)}", analytics_attacks_path(@filters.merge(asn: asn["asn"])), class: "truncate hover:text-primary font-mono" %>
+                <span class="shrink-0 font-mono text-error"><%= number_with_delimiter(asn["blocked"].to_i) %></span>
+              </div>
+            <% end %>
+          </div>
+        <% end %>
+      </div>
+    </div>
+
+    <div class="card bg-base-100 border border-base-300/80">
+      <div class="card-body p-5 gap-3">
+        <h2 class="text-sm font-semibold">Source Countries</h2>
+        <% if countries.empty? %>
+          <div class="py-8 text-center text-sm text-base-content/70">Enable GeoIP to populate.</div>
+        <% else %>
+          <% max_c = [countries.map { |c| c["blocked"].to_i }.max.to_i, 1].max %>
+          <div class="space-y-2.5">
+            <% countries.each do |c| %>
+              <div class="space-y-1 text-xs">
+                <div class="flex justify-between">
+                  <%= link_to c["key"], analytics_attacks_path(@filters.merge(country: c["key"])), class: "font-medium font-mono hover:text-primary" %>
+                  <span class="font-mono tabular-nums text-base-content/65"><%= number_with_delimiter(c["blocked"].to_i) %> drops</span>
+                </div>
+                <progress class="progress progress-primary w-full h-1.5" value="<%= c['blocked'].to_i %>" max="<%= max_c %>"></progress>
+              </div>
+            <% end %>
+          </div>
+        <% end %>
+      </div>
     </div>
   </div>
 
-  <!-- Row 5: Most Targeted Endpoints Under Attack -->
-  <div class="cyber-card overflow-hidden">
-    <div class="px-5 py-4 border-b border-base-300 flex items-center justify-between">
-      <div>
-        <h2 class="text-base font-semibold">Endpoints Under Attack</h2>
-        <p class="text-xs font-mono text-base-content/70">Paths absorbing the highest probe, 401/404 burst, and block volume</p>
-      </div>
+  <!-- Targeted Endpoints -->
+  <div class="card bg-base-100 border border-base-300/80 overflow-hidden">
+    <div class="px-5 py-4">
+      <h2 class="text-sm font-semibold">Endpoints Under Attack</h2>
     </div>
     <% if targeted.empty? %>
-      <div class="py-8 text-center text-sm font-mono text-base-content/60">No targeted endpoints in window</div>
+      <div class="py-8 text-center text-sm text-base-content/70 border-t border-base-200">No targeted endpoints in window.</div>
     <% else %>
       <div class="overflow-x-auto">
         <table class="table table-sm">
           <thead>
-            <tr class="bg-base-200/50 font-mono text-xs uppercase text-base-content/70">
-              <th>Endpoint Path</th>
-              <th class="text-right">Attack IPs</th>
+            <tr class="text-xs font-medium text-base-content/70 border-b border-base-200">
+              <th>Path</th>
+              <th class="text-right">IPs</th>
               <th class="text-right">Blocked</th>
-              <th class="text-right">4xx Susp</th>
+              <th class="text-right">4xx</th>
               <th class="text-right">Total</th>
-              <th class="text-right">Action</th>
+              <th class="text-right"></th>
             </tr>
           </thead>
           <tbody>
             <% targeted.each do |ep| %>
-              <tr class="hover:bg-base-200/45">
+              <tr class="hover:bg-base-200/30 border-b border-base-200/70 last:border-b-0">
                 <td class="font-mono text-sm max-w-md truncate" title="<%= ep['key'] %>">
                   <%= link_to ep["key"], analytics_explorer_path(@filters.merge(path: ep["key"], path_mode: "exact")), class: "hover:text-primary hover:underline" %>
                 </td>
                 <td class="text-right font-mono tabular-nums"><%= ep["unique_ips"].to_i %></td>
-                <td class="text-right font-mono tabular-nums text-secondary font-semibold"><%= number_with_delimiter(ep["blocked"].to_i) %></td>
-                <td class="text-right font-mono tabular-nums text-warning"><%= number_with_delimiter(ep["status_4xx"].to_i) %></td>
+                <td class="text-right font-mono tabular-nums text-error"><%= number_with_delimiter(ep["blocked"].to_i) %></td>
+                <td class="text-right font-mono tabular-nums text-base-content/60"><%= number_with_delimiter(ep["status_4xx"].to_i) %></td>
                 <td class="text-right font-mono tabular-nums"><%= number_with_delimiter(ep["total"].to_i) %></td>
                 <td class="text-right">
-                  <%= link_to "Scope Rule", rules_path(open: "new"), class: "btn btn-xs bg-base-200 border border-base-300 font-mono hover:border-primary/60" %>
+                  <%= link_to "Scope Rule", rules_path(open: "new"), class: "btn btn-ghost btn-xs text-primary" %>
                 </td>
               </tr>
             <% end %>

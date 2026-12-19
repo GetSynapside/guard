@@ -10,204 +10,209 @@
   has_advanced = %i[path_mode methods status_codes status_class ua ua_category country countries asn datacenter min_latency_ms sort from to].any? { |k| @filters[k].present? }
 %>
 
-<div class="space-y-4" data-controller="analytics-filter">
-  <!-- Header & 3-Page Analytics Sub-Navigation -->
-  <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
-    <div>
-      <div class="flex flex-wrap items-center gap-2.5">
-        <h1 class="text-2xl font-bold tracking-tight">Analytics Suite</h1>
-        <span class="px-2.5 py-0.5 rounded bg-primary/15 border border-primary/30 text-primary font-mono text-xs font-semibold">RETENTION::INDEFINITE</span>
-        <span class="px-2.5 py-0.5 rounded bg-base-100 border border-base-300 text-base-content/75 font-mono text-xs">UTC // REAL-TIME</span>
-      </div>
-      <p class="text-sm font-mono text-base-content/75 mt-1">// Multi-dimensional L7 telemetry, attack attribution, rule intelligence &amp; forensic explorer</p>
-    </div>
+<div class="space-y-5" data-controller="analytics-filter">
+  <!-- Header & Sub-Navigation -->
+  <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+    <h1 class="text-2xl font-semibold tracking-tight">Analytics</h1>
 
-    <nav aria-label="Analytics pages" class="tabs tabs-box bg-base-100 border border-base-300 p-1 w-fit">
+    <nav aria-label="Analytics pages" class="tabs tabs-box tabs-sm p-0.5 w-fit">
       <%= link_to analytics_path(@filters),
-            class: "tab font-mono text-sm font-medium #{active_tab == :index ? 'tab-active text-primary' : ''}",
+            class: "tab px-3 #{active_tab == :index ? 'tab-active' : ''}",
             aria: { current: (active_tab == :index ? "page" : nil) } do %>
         Traffic &amp; Perf
       <% end %>
       <%= link_to analytics_attacks_path(@filters),
-            class: "tab font-mono text-sm font-medium #{active_tab == :attacks ? 'tab-active text-secondary' : ''}",
+            class: "tab px-3 #{active_tab == :attacks ? 'tab-active' : ''}",
             aria: { current: (active_tab == :attacks ? "page" : nil) } do %>
         Attack Intel
       <% end %>
       <%= link_to analytics_explorer_path(@filters),
-            class: "tab font-mono text-sm font-medium #{active_tab == :explorer ? 'tab-active text-accent' : ''}",
+            class: "tab px-3 #{active_tab == :explorer ? 'tab-active' : ''}",
             aria: { current: (active_tab == :explorer ? "page" : nil) } do %>
         Forensic Explorer
       <% end %>
     </nav>
   </div>
 
-  <!-- Persistent Multi-Facet Filter Command Bar -->
-  <div class="cyber-card p-4 space-y-3">
-    <%= form_with url: form_url, method: :get, class: "space-y-3" do |f| %>
-      <!-- Primary Row: Time Range Presets + Domain + Path + IP + Block Type + Verdict -->
-      <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-base-300/70">
-        <div class="flex flex-wrap items-center gap-1.5" role="group" aria-label="Time range presets">
-          <% %w[15m 1h 6h 24h 7d 30d].each do |rng| %>
-            <% active_rng = @filters[:from].blank? && (@filters[:range] || "24h") == rng %>
-            <%= link_to rng.upcase,
-                  url_for(@filters.except(:from, :to).merge(range: rng)),
-                  class: "px-2.5 py-1 rounded font-mono text-xs font-semibold border transition-colors #{active_rng ? 'bg-primary text-primary-content border-primary neon-glow' : 'bg-base-200/70 border-base-300 text-base-content/75 hover:border-primary/50'}" %>
-          <% end %>
-        </div>
-
-        <div class="flex flex-wrap items-center gap-2">
-          <button type="button" data-action="click->analytics-filter#toggleAdvanced" class="btn btn-xs h-7 bg-base-200 border border-base-300 font-mono">
-            <%= has_advanced ? "Filters •" : "+ Advanced Filters" %>
-          </button>
-          <%= link_to "Export CSV", analytics_export_path(@filters.merge(format: "csv")), class: "btn btn-xs h-7 bg-base-200 border border-base-300 font-mono hover:border-primary/60" %>
-          <%= link_to "Export JSON", analytics_export_path(@filters.merge(format: "json")), class: "btn btn-xs h-7 bg-base-200 border border-base-300 font-mono hover:border-primary/60" %>
-          <% if chips.any? || @filters[:from].present? || @filters[:to].present? %>
-            <%= link_to "Reset All", form_url, class: "btn btn-xs h-7 btn-ghost font-mono text-error" %>
-          <% end %>
-        </div>
-      </div>
-
-      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5 items-end">
-        <div class="lg:col-span-2">
-          <label for="af_host" class="label py-0.5 text-xs font-mono uppercase text-base-content/70">Domain / Host</label>
-          <input id="af_host" name="host" list="hosts_datalist" value="<%= @filters[:host] || @filters[:hosts] %>" placeholder="all domains" class="input input-sm w-full font-mono bg-base-200/70" />
-          <datalist id="hosts_datalist">
-            <% Array(facets["hosts"]).each do |h| %><option value="<%= h %>"><% end %>
-          </datalist>
-        </div>
-
-        <div class="lg:col-span-3">
-          <label for="af_path" class="label py-0.5 text-xs font-mono uppercase text-base-content/70">Page / Path <span class="text-base-content/45">(/)</span></label>
-          <input id="af_path" name="path" data-analytics-filter-target="searchInput" value="<%= @filters[:path] %>" placeholder="/api/login, /.env, /admin" class="input input-sm w-full font-mono bg-base-200/70" />
-        </div>
-
-        <div class="lg:col-span-2">
-          <label for="af_ip" class="label py-0.5 text-xs font-mono uppercase text-base-content/70">IP or CIDR</label>
-          <input id="af_ip" name="ip" value="<%= @filters[:ip] %>" placeholder="203.0.113.0/24" class="input input-sm w-full font-mono bg-base-200/70" />
-        </div>
-
-        <div class="lg:col-span-2">
-          <label for="af_rule" class="label py-0.5 text-xs font-mono uppercase text-base-content/70">Block Type / Rule</label>
-          <select id="af_rule" name="rule" class="select select-sm w-full font-mono bg-base-200/70">
-            <option value="">All rules</option>
-            <% (Array(facets["rules"]) + %w[bad_url_probe bad_user_agent burst_404_scanner auth_bruteforce high_rate_ip layer2_subnet_24 ai_scraper manual]).uniq.sort.each do |rk| %>
-              <option value="<%= rk %>" <%= "selected" if (@filters[:rule] || @filters[:rules]) == rk %>><%= rk %></option>
+  <!-- Sleek Filter Bar -->
+  <div class="card bg-base-100 border border-base-300">
+    <div class="card-body p-4 gap-3">
+      <%= form_with url: form_url, method: :get, class: "space-y-3" do |f| %>
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div role="group" aria-label="Time range presets" class="tabs tabs-box tabs-sm p-0.5">
+            <% %w[15m 1h 6h 24h 7d 30d].each do |rng| %>
+              <% active_rng = @filters[:from].blank? && (@filters[:range] || "24h") == rng %>
+              <%= link_to rng.upcase,
+                    url_for(@filters.except(:from, :to).merge(range: rng)),
+                    class: "tab px-2.5 text-xs font-medium #{active_rng ? 'tab-active' : ''}" %>
             <% end %>
-          </select>
-        </div>
+          </div>
 
-        <div class="lg:col-span-2">
-          <label for="af_blocked" class="label py-0.5 text-xs font-mono uppercase text-base-content/70">Verdict</label>
-          <select id="af_blocked" name="blocked" class="select select-sm w-full font-mono bg-base-200/70">
-            <option value="">All traffic</option>
-            <option value="true" <%= "selected" if @filters[:blocked] == "true" %>>Blocked only</option>
-            <option value="false" <%= "selected" if @filters[:blocked] == "false" %>>Allowed only</option>
-          </select>
-        </div>
+          <div class="flex flex-wrap items-center gap-1.5">
+            <button type="button" data-action="click->analytics-filter#toggleAdvanced" class="btn btn-xs h-7 btn-ghost font-medium text-base-content/80 hover:text-base-content">
+              <%= has_advanced ? "Filters •" : "+ Filters" %>
+            </button>
 
-        <div class="lg:col-span-1">
-          <input type="hidden" name="range" value="<%= @filters[:range] || '24h' %>" />
-          <%= f.submit "Apply", class: "btn btn-sm btn-primary w-full neon-glow font-mono" %>
-        </div>
-      </div>
+            <details class="dropdown dropdown-end">
+              <summary class="btn btn-xs h-7 btn-ghost font-medium text-base-content/80 hover:text-base-content">
+                Export
+                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="w-3 h-3 opacity-75" aria-hidden="true">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M6 9l6 6 6-6" />
+                </svg>
+              </summary>
+              <ul class="dropdown-content menu bg-base-100 rounded-box z-30 w-36 p-1.5 shadow-lg border border-base-300 mt-1 text-xs">
+                <li><%= link_to "Export CSV", analytics_export_path(@filters.merge(format: "csv")) %></li>
+                <li><%= link_to "Export JSON", analytics_export_path(@filters.merge(format: "json")) %></li>
+              </ul>
+            </details>
 
-      <!-- Advanced Multi-Facet Panel -->
-      <div data-analytics-filter-target="advancedPanel" class="<%= has_advanced ? '' : 'hidden' %> pt-3 border-t border-base-300/70 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5">
-        <div>
-          <label for="af_from" class="label py-0.5 text-xs font-mono uppercase text-base-content/70">From (UTC)</label>
-          <input id="af_from" type="datetime-local" name="from" value="<%= @filters[:from].to_s.slice(0, 16) %>" class="input input-sm w-full font-mono bg-base-200/70" />
-        </div>
-        <div>
-          <label for="af_to" class="label py-0.5 text-xs font-mono uppercase text-base-content/70">To (UTC)</label>
-          <input id="af_to" type="datetime-local" name="to" value="<%= @filters[:to].to_s.slice(0, 16) %>" class="input input-sm w-full font-mono bg-base-200/70" />
-        </div>
-        <div>
-          <label for="af_path_mode" class="label py-0.5 text-xs font-mono uppercase text-base-content/70">Path Match</label>
-          <select id="af_path_mode" name="path_mode" class="select select-sm w-full font-mono bg-base-200/70">
-            <option value="contains" <%= "selected" if @filters[:path_mode].blank? || @filters[:path_mode] == "contains" %>>Contains</option>
-            <option value="prefix" <%= "selected" if @filters[:path_mode] == "prefix" %>>Starts with</option>
-            <option value="exact" <%= "selected" if @filters[:path_mode] == "exact" %>>Exact match</option>
-          </select>
-        </div>
-        <div>
-          <label for="af_status_class" class="label py-0.5 text-xs font-mono uppercase text-base-content/70">Status Class</label>
-          <select id="af_status_class" name="status_class" class="select select-sm w-full font-mono bg-base-200/70">
-            <option value="">All statuses</option>
-            <% %w[2xx 3xx 4xx 5xx].each do |sc| %>
-              <option value="<%= sc %>" <%= "selected" if @filters[:status_class] == sc %>><%= sc.upcase %></option>
+            <% if chips.any? || @filters[:from].present? || @filters[:to].present? %>
+              <%= link_to "Reset", form_url, class: "btn btn-xs h-7 btn-ghost text-error" %>
             <% end %>
-          </select>
+          </div>
         </div>
-        <div>
-          <label for="af_status_codes" class="label py-0.5 text-xs font-mono uppercase text-base-content/70">Exact Status</label>
-          <input id="af_status_codes" name="status_codes" value="<%= @filters[:status_codes] %>" placeholder="401,403,404,429" class="input input-sm w-full font-mono bg-base-200/70" />
-        </div>
-        <div>
-          <label for="af_methods" class="label py-0.5 text-xs font-mono uppercase text-base-content/70">HTTP Method</label>
-          <input id="af_methods" name="methods" value="<%= @filters[:methods] %>" placeholder="GET,POST,DELETE" class="input input-sm w-full font-mono bg-base-200/70" />
-        </div>
-        <div>
-          <label for="af_country" class="label py-0.5 text-xs font-mono uppercase text-base-content/70">Country (ISO)</label>
-          <input id="af_country" name="country" list="countries_datalist" value="<%= @filters[:country] || @filters[:countries] %>" placeholder="BR,US,RU,CN" class="input input-sm w-full font-mono bg-base-200/70" />
-          <datalist id="countries_datalist">
-            <% Array(facets["countries"]).each do |cc| %><option value="<%= cc %>"><% end %>
-          </datalist>
-        </div>
-        <div>
-          <label for="af_asn" class="label py-0.5 text-xs font-mono uppercase text-base-content/70">ASN</label>
-          <input id="af_asn" name="asn" value="<%= @filters[:asn] %>" placeholder="AS15169" class="input input-sm w-full font-mono bg-base-200/70" />
-        </div>
-        <div>
-          <label for="af_dc" class="label py-0.5 text-xs font-mono uppercase text-base-content/70">Network Type</label>
-          <select id="af_dc" name="datacenter" class="select select-sm w-full font-mono bg-base-200/70">
-            <option value="">All networks</option>
-            <option value="true" <%= "selected" if @filters[:datacenter] == "true" %>>Datacenter / Cloud</option>
-            <option value="false" <%= "selected" if @filters[:datacenter] == "false" %>>Residential / ISP</option>
-          </select>
-        </div>
-        <div>
-          <label for="af_ua_cat" class="label py-0.5 text-xs font-mono uppercase text-base-content/70">UA Category</label>
-          <select id="af_ua_cat" name="ua_category" class="select select-sm w-full font-mono bg-base-200/70">
-            <option value="">All clients</option>
-            <option value="scanner" <%= "selected" if @filters[:ua_category] == "scanner" %>>Exploit Scanners</option>
-            <option value="ai_crawler" <%= "selected" if @filters[:ua_category] == "ai_crawler" %>>AI Crawlers</option>
-            <option value="good_bot" <%= "selected" if @filters[:ua_category] == "good_bot" %>>Good Bots</option>
-            <option value="script" <%= "selected" if @filters[:ua_category] == "script" %>>HTTP Scripts</option>
-            <option value="browser" <%= "selected" if @filters[:ua_category] == "browser" %>>Browsers</option>
-            <option value="empty" <%= "selected" if @filters[:ua_category] == "empty" %>>Empty UA</option>
-          </select>
-        </div>
-        <div>
-          <label for="af_ua" class="label py-0.5 text-xs font-mono uppercase text-base-content/70">User-Agent Contains</label>
-          <input id="af_ua" name="ua" value="<%= @filters[:ua] %>" placeholder="GPTBot, sqlmap..." class="input input-sm w-full font-mono bg-base-200/70" />
-        </div>
-        <div>
-          <label for="af_min_lat" class="label py-0.5 text-xs font-mono uppercase text-base-content/70">Min Latency (ms)</label>
-          <input id="af_min_lat" type="number" min="0" name="min_latency_ms" value="<%= @filters[:min_latency_ms] %>" placeholder="500" class="input input-sm w-full font-mono bg-base-200/70" />
-        </div>
-      </div>
-    <% end %>
 
-    <!-- Active Filter Chips & Saved Presets -->
-    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-2 border-t border-base-300/60">
-      <div class="flex flex-wrap items-center gap-1.5">
-        <% if chips.any? %>
-          <span class="text-xs font-mono text-base-content/60 mr-1">Active:</span>
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2 items-center">
+          <div class="lg:col-span-2">
+            <label for="af_host" class="sr-only">Domain / Host</label>
+            <input id="af_host" name="host" list="hosts_datalist" value="<%= @filters[:host] || @filters[:hosts] %>" placeholder="Host" class="input input-sm w-full text-xs" />
+            <datalist id="hosts_datalist">
+              <% Array(facets["hosts"]).each do |h| %><option value="<%= h %>"><% end %>
+            </datalist>
+          </div>
+
+          <div class="lg:col-span-3">
+            <label for="af_path" class="sr-only">Page / Path</label>
+            <input id="af_path" name="path" data-analytics-filter-target="searchInput" value="<%= @filters[:path] %>" placeholder="Path (/api/login, /.env)" class="input input-sm w-full text-xs" />
+          </div>
+
+          <div class="lg:col-span-2">
+            <label for="af_ip" class="sr-only">IP or CIDR</label>
+            <input id="af_ip" name="ip" value="<%= @filters[:ip] %>" placeholder="IP or CIDR" class="input input-sm w-full text-xs" />
+          </div>
+
+          <div class="lg:col-span-2">
+            <label for="af_rule" class="sr-only">Rule / Reason</label>
+            <select id="af_rule" name="rule" class="select select-sm w-full text-xs">
+              <option value="">All rules</option>
+              <% (Array(facets["rules"]) + %w[bad_url_probe bad_user_agent burst_404_scanner auth_bruteforce high_rate_ip layer2_subnet_24 ai_scraper manual]).uniq.sort.each do |rk| %>
+                <option value="<%= rk %>" <%= "selected" if (@filters[:rule] || @filters[:rules]) == rk %>><%= rk %></option>
+              <% end %>
+            </select>
+          </div>
+
+          <div class="lg:col-span-2">
+            <label for="af_blocked" class="sr-only">Verdict</label>
+            <select id="af_blocked" name="blocked" class="select select-sm w-full text-xs">
+              <option value="">All traffic</option>
+              <option value="true" <%= "selected" if @filters[:blocked] == "true" %>>Blocked only</option>
+              <option value="false" <%= "selected" if @filters[:blocked] == "false" %>>Allowed only</option>
+            </select>
+          </div>
+
+          <div class="lg:col-span-1">
+            <input type="hidden" name="range" value="<%= @filters[:range] || '24h' %>" />
+            <%= f.submit "Apply", class: "btn btn-sm btn-primary w-full" %>
+          </div>
+        </div>
+
+        <!-- Advanced Filters (collapsed by default) -->
+        <div data-analytics-filter-target="advancedPanel" class="<%= has_advanced ? '' : 'hidden' %> pt-3 border-t border-base-200 space-y-3">
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5">
+            <div>
+              <label for="af_from" class="label py-0.5 text-xs text-base-content/60">From (UTC)</label>
+              <input id="af_from" type="datetime-local" name="from" value="<%= @filters[:from].to_s.slice(0, 16) %>" class="input input-sm w-full font-mono text-xs" />
+            </div>
+            <div>
+              <label for="af_to" class="label py-0.5 text-xs text-base-content/60">To (UTC)</label>
+              <input id="af_to" type="datetime-local" name="to" value="<%= @filters[:to].to_s.slice(0, 16) %>" class="input input-sm w-full font-mono text-xs" />
+            </div>
+            <div>
+              <label for="af_path_mode" class="label py-0.5 text-xs text-base-content/60">Path Match</label>
+              <select id="af_path_mode" name="path_mode" class="select select-sm w-full text-xs">
+                <option value="contains" <%= "selected" if @filters[:path_mode].blank? || @filters[:path_mode] == "contains" %>>Contains</option>
+                <option value="prefix" <%= "selected" if @filters[:path_mode] == "prefix" %>>Starts with</option>
+                <option value="exact" <%= "selected" if @filters[:path_mode] == "exact" %>>Exact match</option>
+              </select>
+            </div>
+            <div>
+              <label for="af_status_class" class="label py-0.5 text-xs text-base-content/60">Status Class</label>
+              <select id="af_status_class" name="status_class" class="select select-sm w-full text-xs">
+                <option value="">All statuses</option>
+                <% %w[2xx 3xx 4xx 5xx].each do |sc| %>
+                  <option value="<%= sc %>" <%= "selected" if @filters[:status_class] == sc %>><%= sc.upcase %></option>
+                <% end %>
+              </select>
+            </div>
+            <div>
+              <label for="af_status_codes" class="label py-0.5 text-xs text-base-content/60">Exact Status</label>
+              <input id="af_status_codes" name="status_codes" value="<%= @filters[:status_codes] %>" placeholder="401,403,404" class="input input-sm w-full font-mono text-xs" />
+            </div>
+            <div>
+              <label for="af_methods" class="label py-0.5 text-xs text-base-content/60">HTTP Method</label>
+              <input id="af_methods" name="methods" value="<%= @filters[:methods] %>" placeholder="GET,POST" class="input input-sm w-full font-mono text-xs" />
+            </div>
+            <div>
+              <label for="af_country" class="label py-0.5 text-xs text-base-content/60">Country</label>
+              <input id="af_country" name="country" list="countries_datalist" value="<%= @filters[:country] || @filters[:countries] %>" placeholder="BR,US" class="input input-sm w-full font-mono text-xs" />
+              <datalist id="countries_datalist">
+                <% Array(facets["countries"]).each do |cc| %><option value="<%= cc %>"><% end %>
+              </datalist>
+            </div>
+            <div>
+              <label for="af_asn" class="label py-0.5 text-xs text-base-content/60">ASN</label>
+              <input id="af_asn" name="asn" value="<%= @filters[:asn] %>" placeholder="AS15169" class="input input-sm w-full font-mono text-xs" />
+            </div>
+            <div>
+              <label for="af_dc" class="label py-0.5 text-xs text-base-content/60">Network</label>
+              <select id="af_dc" name="datacenter" class="select select-sm w-full text-xs">
+                <option value="">All networks</option>
+                <option value="true" <%= "selected" if @filters[:datacenter] == "true" %>>Datacenter / Cloud</option>
+                <option value="false" <%= "selected" if @filters[:datacenter] == "false" %>>Residential / ISP</option>
+              </select>
+            </div>
+            <div>
+              <label for="af_ua_cat" class="label py-0.5 text-xs text-base-content/60">Client Type</label>
+              <select id="af_ua_cat" name="ua_category" class="select select-sm w-full text-xs">
+                <option value="">All clients</option>
+                <option value="scanner" <%= "selected" if @filters[:ua_category] == "scanner" %>>Exploit Scanners</option>
+                <option value="ai_crawler" <%= "selected" if @filters[:ua_category] == "ai_crawler" %>>AI Crawlers</option>
+                <option value="good_bot" <%= "selected" if @filters[:ua_category] == "good_bot" %>>Good Bots</option>
+                <option value="script" <%= "selected" if @filters[:ua_category] == "script" %>>HTTP Scripts</option>
+                <option value="browser" <%= "selected" if @filters[:ua_category] == "browser" %>>Browsers</option>
+                <option value="empty" <%= "selected" if @filters[:ua_category] == "empty" %>>Empty UA</option>
+              </select>
+            </div>
+            <div>
+              <label for="af_ua" class="label py-0.5 text-xs text-base-content/60">User-Agent</label>
+              <input id="af_ua" name="ua" value="<%= @filters[:ua] %>" placeholder="GPTBot, sqlmap..." class="input input-sm w-full font-mono text-xs" />
+            </div>
+            <div>
+              <label for="af_min_lat" class="label py-0.5 text-xs text-base-content/60">Min Latency (ms)</label>
+              <input id="af_min_lat" type="number" min="0" name="min_latency_ms" value="<%= @filters[:min_latency_ms] %>" placeholder="500" class="input input-sm w-full font-mono text-xs" />
+            </div>
+          </div>
+
+          <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-base-200/80">
+            <div class="flex flex-wrap items-center gap-1.5" data-analytics-filter-target="presetsList"></div>
+            <div class="flex items-center gap-1.5">
+              <input type="text" data-analytics-filter-target="presetName" placeholder="Preset name..." class="input input-xs h-7 w-36" />
+              <button type="button" data-action="click->analytics-filter#savePreset" class="btn btn-xs h-7 btn-ghost border border-base-300">Save Preset</button>
+            </div>
+          </div>
+        </div>
+      <% end %>
+
+      <% if chips.any? %>
+        <div class="flex flex-wrap items-center gap-1.5 pt-2 border-t border-base-200">
           <% chips.each do |c| %>
-            <%= link_to url_for(@filters.except(c[:key])), class: "badge badge-primary badge-soft gap-1 font-mono text-xs hover:badge-error transition-colors" do %>
+            <%= link_to url_for(@filters.except(c[:key])), class: "badge badge-ghost badge-sm gap-1 hover:badge-error transition-colors" do %>
               <span><%= c[:label] %></span>
               <span aria-hidden="true">&times;</span>
             <% end %>
           <% end %>
-        <% else %>
-          <div class="flex flex-wrap items-center gap-1.5" data-analytics-filter-target="presetsList"></div>
-        <% end %>
-      </div>
-
-      <form class="flex items-center gap-1.5" data-action="submit->analytics-filter#savePreset">
-        <input type="text" data-analytics-filter-target="presetName" placeholder="Save current filter..." class="input input-xs h-7 w-40 font-mono bg-base-200/70" />
-        <button type="submit" class="btn btn-xs h-7 bg-base-200 border border-base-300 font-mono hover:border-primary/60">Save Preset</button>
-      </form>
+        </div>
+      <% end %>
     </div>
   </div>
 </div>

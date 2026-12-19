@@ -75,9 +75,8 @@ class DashboardIntegrationTest < ActionDispatch::IntegrationTest
     assert_match "/data/coolify/proxy/dynamic/guard.yml", response.body
   end
 
-  test "renders traffic, decisions, allowlist, and theme preference cleanly without inline styles" do
+  test "renders traffic, decisions, allowlist, and standard light theme cleanly without inline styles" do
     post session_path, params: { email_address: @user.email_address, password: "StrongTestPassword!123" }
-    cookies[:guard_theme] = "light"
 
     [
       root_path,
@@ -94,22 +93,10 @@ class DashboardIntegrationTest < ActionDispatch::IntegrationTest
       get path
       assert_response :success, "Expected 200 OK on #{path}"
       assert_match 'data-theme="light"', response.body
-      assert_match 'data-accent="green"', response.body
+      assert_no_match(/data-accent=/, response.body)
       assert_no_match(/\sstyle=/, response.body, "Expected no inline style attribute on #{path} for strict CSP")
       assert_no_match(/\sonclick=/, response.body, "Expected no inline onclick handler on #{path} for strict CSP")
     end
-
-    %w[green purple blue].each do |accent|
-      cookies[:guard_accent] = accent
-      get root_path
-      assert_response :success
-      assert_match %(data-accent="#{accent}"), response.body
-    end
-
-    cookies[:guard_accent] = "invalid-color"
-    get root_path
-    assert_response :success
-    assert_match 'data-accent="green"', response.body
   end
 
   test "renders populated data states across all organized pages" do
@@ -197,12 +184,12 @@ class DashboardIntegrationTest < ActionDispatch::IntegrationTest
       assert_no_match(/All Verdicts/, response.body)
       assert_no_match(/Shadow Mode/, response.body)
 
-      # Detection Rules renders single-rule menu with open tune_parameters() and no top KPIs
+      # Detection Rules renders single-rule menu with open Rule Parameters and no top KPIs
       get rules_path
       assert_response :success
       assert_no_match(/Total matrix rules/, response.body)
       assert_match(/aria-orientation="vertical"/, response.body)
-      assert_match(/tune_parameters\(\)/, response.body)
+      assert_match(/Rule Parameters/, response.body)
       assert_match(/id="rule-panel-r1"[^>]*>\s*<div/m, response.body)
       assert_match(/id="rule-panel-r2"[^>]*hidden/m, response.body)
       assert_match(/id="rule-panel-r3"[^>]*hidden/m, response.body)

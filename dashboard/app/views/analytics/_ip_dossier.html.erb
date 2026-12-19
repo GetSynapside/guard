@@ -8,102 +8,105 @@
     ts_json = Array(d["timeseries"]).to_json
     decisions = Array(d["decisions"])
   %>
-  <div class="cyber-card p-5 space-y-5 border-primary/40">
-    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-base-300">
-      <div>
+  <div class="card bg-base-100 border border-base-300/80">
+    <div class="card-body p-6 gap-5">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-base-200">
+        <div>
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="text-xs font-medium text-base-content/70">Forensic IP Dossier</span>
+            <h2 class="text-xl font-semibold font-mono text-base-content"><%= ip %></h2>
+            <%= geoip_badge(d) %>
+          </div>
+          <p class="text-xs text-base-content/70 mt-1">
+            First seen <%= format_timestamp(d["first_seen"]) %> &middot;
+            Last seen <%= format_timestamp(d["last_seen"]) %> &middot;
+            <%= d["avg_latency_ms"].to_f.round(1) %> ms avg
+          </p>
+        </div>
         <div class="flex flex-wrap items-center gap-2">
-          <span class="font-mono text-xs uppercase text-primary font-semibold">// Forensic IP Dossier</span>
-          <h2 class="text-xl font-bold font-mono text-base-content"><%= ip %></h2>
-          <%= geoip_badge(d) %>
-        </div>
-        <p class="text-xs font-mono text-base-content/70 mt-1">
-          First seen: <%= format_timestamp(d["first_seen"]) %> · Last seen: <%= format_timestamp(d["last_seen"]) %> · Avg latency: <%= d["avg_latency_ms"].to_f.round(1) %>ms
-        </p>
-      </div>
-      <div class="flex flex-wrap items-center gap-2">
-        <%= link_to "Ban IP", decisions_path(open: "new", target_type: "ip", target_value: ip), data: { turbo_frame: "_top" }, class: "btn btn-sm btn-primary font-mono neon-glow" %>
-        <%= link_to "Allowlist", allowlist_index_path(open: "new", target_type: "ip", target_value: ip), data: { turbo_frame: "_top" }, class: "btn btn-sm bg-base-200 border border-base-300 font-mono" %>
-        <%= link_to "Filter Explorer", analytics_explorer_path(ip: ip, range: @filters[:range] || "7d"), data: { turbo_frame: "_top" }, class: "btn btn-sm bg-base-200 border border-base-300 font-mono" %>
-      </div>
-    </div>
-
-    <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
-      <div class="rounded-field bg-base-200/70 border border-base-300 p-3">
-        <div class="text-xs font-mono text-base-content/70">Total Requests</div>
-        <div class="text-2xl font-bold tabular-nums"><%= number_with_delimiter(total) %></div>
-      </div>
-      <div class="rounded-field bg-base-200/70 border border-base-300 p-3">
-        <div class="text-xs font-mono text-base-content/70">Blocked</div>
-        <div class="text-2xl font-bold tabular-nums text-secondary"><%= number_with_delimiter(blocked) %></div>
-      </div>
-      <div class="rounded-field bg-base-200/70 border border-base-300 p-3">
-        <div class="text-xs font-mono text-base-content/70">Drop Rate</div>
-        <div class="text-2xl font-bold tabular-nums"><%= drop_pct %>%</div>
-      </div>
-      <div class="rounded-field bg-base-200/70 border border-base-300 p-3">
-        <div class="text-xs font-mono text-base-content/70">Decisions</div>
-        <div class="text-2xl font-bold tabular-nums text-primary"><%= decisions.size %></div>
-      </div>
-    </div>
-
-    <div data-controller="chart"
-         data-chart-mode-value="timeseries"
-         data-chart-height-value="190"
-         data-chart-show-latency-value="true"
-         data-chart-series-value="<%= ts_json %>">
-      <div class="text-xs font-mono uppercase text-base-content/70 mb-2">// Activity Timeline</div>
-      <div class="w-full min-h-[190px]" data-chart-target="canvas"></div>
-    </div>
-
-    <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
-      <div class="space-y-2">
-        <div class="text-xs font-mono uppercase text-base-content/70">// Targeted Paths</div>
-        <div class="space-y-1 max-h-56 overflow-y-auto">
-          <% Array(d["top_paths"]).each do |p| %>
-            <div class="flex items-center justify-between gap-2 text-xs font-mono px-2.5 py-1.5 rounded bg-base-200/60 border border-base-300/60">
-              <span class="truncate" title="<%= p['key'] %>"><%= p["key"] %></span>
-              <span class="shrink-0 font-semibold"><%= number_with_delimiter(p["total"].to_i) %></span>
-            </div>
-          <% end %>
-          <% if Array(d["top_paths"]).empty? %>
-            <div class="text-xs font-mono text-base-content/60">No path activity in range.</div>
-          <% end %>
+          <%= link_to "Ban IP", decisions_path(open: "new", target_type: "ip", target_value: ip), data: { turbo_frame: "_top" }, class: "btn btn-sm btn-error" %>
+          <%= link_to "Allowlist", allowlist_index_path(open: "new", target_type: "ip", target_value: ip), data: { turbo_frame: "_top" }, class: "btn btn-sm bg-base-100 border-base-300/80" %>
+          <%= link_to "Explorer", analytics_explorer_path(ip: ip, range: @filters[:range] || "7d"), data: { turbo_frame: "_top" }, class: "btn btn-sm btn-ghost" %>
         </div>
       </div>
 
-      <div class="space-y-2">
-        <div class="text-xs font-mono uppercase text-base-content/70">// User-Agents Observed</div>
-        <div class="space-y-1 max-h-56 overflow-y-auto">
-          <% Array(d["user_agents"]).each do |ua| %>
-            <div class="flex items-center justify-between gap-2 text-xs font-mono px-2.5 py-1.5 rounded bg-base-200/60 border border-base-300/60">
-              <span class="truncate" title="<%= ua['key'] %>"><%= ua["key"] %></span>
-              <span class="shrink-0 font-semibold"><%= number_with_delimiter(ua["total"].to_i) %></span>
-            </div>
-          <% end %>
-          <% if Array(d["user_agents"]).empty? %>
-            <div class="text-xs font-mono text-base-content/60">No user-agents recorded.</div>
-          <% end %>
+      <div class="stats stats-vertical sm:stats-horizontal bg-base-200/40 w-full">
+        <div class="stat py-3">
+          <div class="stat-title text-xs">Requests</div>
+          <div class="stat-value text-2xl font-semibold tabular-nums"><%= number_with_delimiter(total) %></div>
+        </div>
+        <div class="stat py-3">
+          <div class="stat-title text-xs">Blocked</div>
+          <div class="stat-value text-2xl font-semibold text-error tabular-nums"><%= number_with_delimiter(blocked) %></div>
+        </div>
+        <div class="stat py-3">
+          <div class="stat-title text-xs">Drop Rate</div>
+          <div class="stat-value text-2xl font-semibold tabular-nums"><%= drop_pct %>%</div>
+        </div>
+        <div class="stat py-3">
+          <div class="stat-title text-xs">Decisions</div>
+          <div class="stat-value text-2xl font-semibold tabular-nums"><%= decisions.size %></div>
         </div>
       </div>
 
-      <div class="space-y-2">
-        <div class="text-xs font-mono uppercase text-base-content/70">// Enforcement Decisions &amp; Rule Cause</div>
-        <div class="space-y-1.5 max-h-56 overflow-y-auto">
-          <% decisions.each do |dec| %>
-            <div class="px-2.5 py-2 rounded bg-base-200/60 border border-base-300/60 text-xs font-mono space-y-1">
-              <div class="flex items-center justify-between">
-                <span class="badge badge-xs <%= dec['dry_run'] ? 'badge-secondary badge-soft' : (dec['action'] == 'ban' ? 'badge-primary badge-soft' : 'badge-ghost') %>"><%= dec["dry_run"] ? "SHADOW" : dec["action"].to_s.upcase %></span>
-                <span class="text-base-content/60"><%= format_timestamp(dec["updated_at"]) %></span>
+      <div data-controller="chart"
+           data-chart-mode-value="timeseries"
+           data-chart-height-value="180"
+           data-chart-show-latency-value="true"
+           data-chart-series-value="<%= ts_json %>">
+        <div class="w-full min-h-[180px]" data-chart-target="canvas"></div>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-5 pt-2">
+        <div class="space-y-2">
+          <div class="text-xs font-medium text-base-content/70">Targeted Paths</div>
+          <div class="space-y-1 max-h-56 overflow-y-auto">
+            <% Array(d["top_paths"]).each do |p| %>
+              <div class="flex items-center justify-between gap-2 text-xs py-1.5 border-b border-base-200/70 last:border-b-0">
+                <span class="font-mono truncate" title="<%= p['key'] %>"><%= p["key"] %></span>
+                <span class="shrink-0 font-mono text-base-content/70 tabular-nums"><%= number_with_delimiter(p["total"].to_i) %></span>
               </div>
-              <div class="flex items-center justify-between gap-2">
-                <span class="badge badge-xs <%= rule_reason_badge_class(dec['reason']) %>"><%= dec["reason"].presence || "manual" %></span>
-                <span class="text-base-content/75">HTTP <%= dec["status_code"] %></span>
+            <% end %>
+            <% if Array(d["top_paths"]).empty? %>
+              <div class="text-xs text-base-content/45">None</div>
+            <% end %>
+          </div>
+        </div>
+
+        <div class="space-y-2">
+          <div class="text-xs font-medium text-base-content/70">User-Agents</div>
+          <div class="space-y-1 max-h-56 overflow-y-auto">
+            <% Array(d["user_agents"]).each do |ua| %>
+              <div class="flex items-center justify-between gap-2 text-xs py-1.5 border-b border-base-200/70 last:border-b-0">
+                <span class="truncate" title="<%= ua['key'] %>"><%= ua["key"] %></span>
+                <span class="shrink-0 font-mono text-base-content/70 tabular-nums"><%= number_with_delimiter(ua["total"].to_i) %></span>
               </div>
-            </div>
-          <% end %>
-          <% if decisions.empty? %>
-            <div class="text-xs font-mono text-base-content/60">No enforcement decisions matched this IP.</div>
-          <% end %>
+            <% end %>
+            <% if Array(d["user_agents"]).empty? %>
+              <div class="text-xs text-base-content/45">None</div>
+            <% end %>
+          </div>
+        </div>
+
+        <div class="space-y-2">
+          <div class="text-xs font-medium text-base-content/70">Decisions</div>
+          <div class="space-y-1.5 max-h-56 overflow-y-auto">
+            <% decisions.each do |dec| %>
+              <div class="py-1.5 border-b border-base-200/70 last:border-b-0 text-xs space-y-1">
+                <div class="flex items-center justify-between">
+                  <span class="badge badge-xs <%= dec['dry_run'] ? 'badge-warning badge-soft' : (dec['action'] == 'ban' ? 'badge-error badge-soft' : 'badge-ghost') %>"><%= dec["dry_run"] ? "Shadow" : dec["action"].to_s.titleize %></span>
+                  <span class="text-base-content/65"><%= format_timestamp(dec["updated_at"]) %></span>
+                </div>
+                <div class="flex items-center justify-between gap-2">
+                  <span class="font-mono text-base-content/75"><%= dec["reason"].presence || "manual" %></span>
+                  <span class="font-mono text-base-content/70">HTTP <%= dec["status_code"] %></span>
+                </div>
+              </div>
+            <% end %>
+            <% if decisions.empty? %>
+              <div class="text-xs text-base-content/45">None</div>
+            <% end %>
+          </div>
         </div>
       </div>
     </div>

@@ -1,16 +1,16 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="<%= active_theme %>" data-accent="<%= active_accent %>">
+<html lang="en" data-theme="light">
   <head>
     <title><%= content_for(:title) || "Synapside Guard — L7 Control Plane" %></title>
     <meta name="viewport" content="width=device-width,initial-scale=1">
-    <meta name="color-scheme" content="dark light">
+    <meta name="color-scheme" content="light">
     <%= csrf_meta_tags %>
     <%= csp_meta_tag %>
     <%= stylesheet_link_tag "application", "data-turbo-track": "reload" %>
     <%= javascript_importmap_tags %>
   </head>
 
-  <body class="min-h-screen bg-base-200 text-base-content antialiased selection:bg-primary/30 selection:text-base-content" data-controller="modal theme">
+  <body class="min-h-screen bg-base-200 text-base-content antialiased" data-controller="modal">
     <% if authenticated? %>
       <div class="drawer lg:drawer-open">
         <input id="guard-drawer" type="checkbox" class="drawer-toggle" />
@@ -18,28 +18,34 @@
         <div class="drawer-content flex flex-col min-h-screen bg-base-200">
           <%= render "shared/topbar" %>
 
-          <main class="flex-1 p-4 sm:p-6 lg:p-7 max-w-7xl w-full mx-auto space-y-5 text-sm">
+          <main class="flex-1 px-5 py-6 sm:px-8 sm:py-8 max-w-6xl w-full mx-auto space-y-6">
             <% if notice.present? %>
-              <div role="alert" class="alert alert-success alert-soft border border-success/30 text-sm font-mono">
-                <span class="w-2 h-2 rounded-full bg-success shrink-0" aria-hidden="true"></span>
+              <div role="alert" class="alert alert-success alert-soft">
+                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="h-5 w-5 shrink-0" aria-hidden="true">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+                </svg>
                 <span><%= notice %></span>
               </div>
             <% end %>
 
             <% if alert.present? %>
-              <div role="alert" class="alert alert-error alert-soft border border-error/30 text-sm font-mono">
-                <span class="w-2 h-2 rounded-full bg-error shrink-0" aria-hidden="true"></span>
+              <div role="alert" class="alert alert-error alert-soft">
+                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="h-5 w-5 shrink-0" aria-hidden="true">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v4m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
+                </svg>
                 <span><%= alert %></span>
               </div>
             <% end %>
 
             <% if @api_error.present? %>
-              <div role="alert" class="alert bg-base-100 border border-primary/35 text-sm">
-                <span class="w-2 h-2 rounded-full bg-warning live-dot shrink-0" aria-hidden="true"></span>
-                <div class="font-mono text-sm">
-                  <span class="text-warning font-semibold">[CONTROL_PLANE::OFFLINE]</span>
-                  <span class="text-base-content/90 ml-1"><%= @api_error %></span>
-                  <span class="text-base-content/75 block sm:inline sm:ml-1">— Edge bouncers operating in lock-free RAM Fail-Open mode.</span>
+              <div role="alert" class="alert alert-warning alert-soft">
+                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="h-5 w-5 shrink-0" aria-hidden="true">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v4m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
+                </svg>
+                <div class="text-sm">
+                  <span class="font-semibold">Control Plane Offline</span>
+                  <span class="ml-1"><%= @api_error %></span>
+                  <span class="opacity-80 block sm:inline sm:ml-1">— Edge bouncers continue operating in Fail-Open RAM mode.</span>
                 </div>
               </div>
             <% end %>
@@ -54,36 +60,20 @@
         </div>
       </div>
     <% else %>
-      <div class="min-h-screen flex flex-col justify-between p-4 cyber-stage">
-        <div class="flex items-center justify-between max-w-6xl w-full mx-auto p-2">
-          <div class="flex items-center gap-2 font-mono text-sm text-base-content/75">
-            <span class="w-2 h-2 rounded-full bg-primary live-dot" aria-hidden="true"></span>
-            <span>SYNAPSIDE::GUARD_OS</span>
-          </div>
-          <div class="flex items-center gap-2">
-            <%= render "shared/accent_selector" %>
-            <button type="button"
-                    class="btn btn-sm h-9 min-h-9 bg-base-100 hover:border-primary/60 border border-base-300 px-3 gap-1.5 font-mono text-sm"
-                    data-action="click->theme#toggle"
-                    aria-label="Toggle Light and Dark mode">
-              <svg data-theme-target="sunIcon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="w-4 h-4 text-primary <%= active_theme == 'light' ? 'hidden' : '' %>" aria-hidden="true">
-                <circle cx="12" cy="12" r="4" />
-                <path stroke-linecap="round" d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32l1.41-1.41" />
-              </svg>
-              <svg data-theme-target="moonIcon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="w-4 h-4 text-primary <%= active_theme == 'dark' ? 'hidden' : '' %>" aria-hidden="true">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M21 12.79A9 9 0 1111.21 3 7 7 0 0021 12.79z" />
-              </svg>
-              <span data-theme-target="label" class="text-sm tracking-wider"><%= active_theme.upcase %></span>
-            </button>
+      <div class="min-h-screen bg-base-200 flex flex-col justify-between p-4 sm:p-6">
+        <div class="max-w-6xl w-full mx-auto">
+          <div class="flex items-center gap-2 text-sm font-semibold text-base-content/80">
+            <span class="status status-primary" aria-hidden="true"></span>
+            <span>Synapside Guard</span>
           </div>
         </div>
 
-        <main class="flex-1 flex items-center justify-center py-6 text-sm">
+        <main class="flex-1 flex items-center justify-center py-8">
           <%= yield %>
         </main>
 
-        <footer class="text-center font-mono text-sm text-base-content/70 py-3">
-          SYNAPSIDE GUARD // L7 BEHAVIORAL WAF &bull; ZERO-IO RAM HOT PATH
+        <footer class="text-center text-xs text-base-content/60 py-2">
+          Synapside Guard &middot; L7 Behavioral WAF Control Plane
         </footer>
       </div>
     <% end %>

@@ -1,32 +1,14 @@
 module ApplicationHelper
   SECTION_META = {
-    "dashboard" => { group: "Monitoring & Analytics", title: "Overview", path_slug: "~/guard/overview", subtitle: "Real-time telemetry & active edge enforcement" },
-    "analytics" => { group: "Monitoring & Analytics", title: "Analytics Suite", path_slug: "~/guard/analytics", subtitle: "Deep traffic, attack intelligence & forensics" },
-    "traffic"   => { group: "Monitoring & Analytics", title: "Traffic Events", path_slug: "~/guard/telemetry", subtitle: "LGPD-sanitized L7 telemetry windows" },
-    "decisions" => { group: "Protection & Policy", title: "Decisions & Bans", path_slug: "~/guard/decisions", subtitle: "Manual & automated L7 blocks" },
-    "rules"     => { group: "Protection & Policy", title: "Detection Rules", path_slug: "~/guard/rules-matrix", subtitle: "Layer 1, Bot defense & Scoped burst policies" },
-    "allowlist" => { group: "Protection & Policy", title: "Allowlist Barrier", path_slug: "~/guard/allowlist", subtitle: "System & tenant safety exemptions" },
-    "agents"    => { group: "Infrastructure & Ops", title: "Edge Agents", path_slug: "~/guard/edge-nodes", subtitle: "Traefik / Coolify bouncers & YAML config" },
-    "alerts"    => { group: "Infrastructure & Ops", title: "Real-Time Alerts", path_slug: "~/guard/alert-dispatch", subtitle: "Webhook & chat notification channels" }
+    "dashboard" => { group: "Monitoring & Analytics", title: "Overview", subtitle: "Real-time traffic & active edge enforcement" },
+    "analytics" => { group: "Monitoring & Analytics", title: "Analytics Suite", subtitle: "Deep traffic, attack intelligence & forensics" },
+    "traffic"   => { group: "Monitoring & Analytics", title: "Traffic Events", subtitle: "LGPD-sanitized L7 telemetry windows" },
+    "decisions" => { group: "Protection & Policy", title: "Decisions & Bans", subtitle: "Manual & automated L7 blocks" },
+    "rules"     => { group: "Protection & Policy", title: "Detection Rules", subtitle: "Layer 1, Bot defense & scoped burst policies" },
+    "allowlist" => { group: "Protection & Policy", title: "Allowlist", subtitle: "System & tenant safety exemptions" },
+    "agents"    => { group: "Infrastructure & Ops", title: "Edge Agents", subtitle: "Traefik / Coolify bouncers & YAML config" },
+    "alerts"    => { group: "Infrastructure & Ops", title: "Real-Time Alerts", subtitle: "Webhook & chat notification channels" }
   }.freeze
-
-  SPARK_HEIGHTS = %w[h-1 h-1.5 h-2 h-2.5 h-3 h-3.5 h-4 h-5 h-6].freeze
-
-  # Legacy compact decorative bars used only by secondary admin pages (decisions/alerts/agents/allowlist).
-  # Home, Traffic Events, and the Analytics Suite use real interactive SVG charts via chart_controller.js.
-  def sparkline_bar_classes(value, seed: 1)
-    val = value.to_i
-    return Array.new(11, "h-1") + [ val > 0 ? "h-2.5" : "h-1" ] if val <= 0
-
-    (0...12).map do |i|
-      if i == 11
-        val > 100 ? "h-6" : (val > 10 ? "h-5" : "h-3.5")
-      else
-        wave = ((i * 3 + seed * 5 + (val % 7)) % 7) + 1
-        SPARK_HEIGHTS[wave]
-      end
-    end
-  end
 
   def delta_pct(current, previous)
     cur = current.to_f
@@ -138,17 +120,6 @@ module ApplicationHelper
 
   def current_section_meta
     SECTION_META.fetch(controller_name, { group: "Control Plane", title: controller_name.titleize, subtitle: "" })
-  end
-
-  ACCENT_THEMES = %w[green purple blue].freeze
-
-  def active_theme
-    cookies[:guard_theme] == "light" ? "light" : "dark"
-  end
-
-  def active_accent
-    val = cookies[:guard_accent].to_s
-    ACCENT_THEMES.include?(val) ? val : "green"
   end
 
   def format_timestamp(raw)
@@ -291,14 +262,14 @@ module ApplicationHelper
 
     parts = []
     if cc.present?
-      parts << tag.span(cc, class: "px-1.5 py-0.5 rounded bg-base-200 border border-base-300 text-base-content/80 font-mono text-xs")
+      parts << tag.span(cc, class: "badge badge-ghost badge-xs font-mono")
     end
     if asn > 0
       label = org.present? ? "AS#{asn} · #{truncate(org, length: 22)}" : "AS#{asn}"
       parts << tag.span(label, class: "font-mono text-xs text-base-content/70", title: (org.present? ? "AS#{asn} #{org}" : "AS#{asn}"))
     end
     if dc
-      parts << tag.span("DC", class: "px-1.5 py-0.5 rounded bg-warning/15 border border-warning/40 text-warning font-mono text-xs font-semibold", title: "Datacenter / Cloud ASN (adaptive rigor)")
+      parts << tag.span("DC", class: "badge badge-warning badge-soft badge-xs font-mono", title: "Datacenter / Cloud ASN (adaptive rigor)")
     end
 
     tag.div(safe_join(parts, " "), class: "flex flex-wrap items-center gap-1 mt-1 font-normal")

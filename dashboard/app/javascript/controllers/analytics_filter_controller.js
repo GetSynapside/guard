@@ -60,17 +60,17 @@ export default class extends Controller {
   renderPresets() {
     if (!this.hasPresetsListTarget) return
     const presets = this.loadPresets()
-    this.presetsListTarget.innerHTML = ""
+    this.presetsListTarget.replaceChildren()
     if (presets.length === 0) {
       const empty = document.createElement("span")
-      empty.className = "text-xs font-mono text-base-content/55"
+      empty.className = "text-xs text-base-content/55"
       empty.textContent = "No saved presets yet"
       this.presetsListTarget.appendChild(empty)
       return
     }
     presets.forEach(p => {
       const wrap = document.createElement("div")
-      wrap.className = "inline-flex items-center gap-1 px-2 py-0.5 rounded bg-base-200 border border-base-300 text-xs font-mono"
+      wrap.className = "badge badge-outline badge-sm gap-1 text-xs"
       const a = document.createElement("a")
       a.href = `${p.path}${p.query}`
       a.textContent = p.name

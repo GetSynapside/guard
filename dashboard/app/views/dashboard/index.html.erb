@@ -1,40 +1,34 @@
 <% content_for :title, "Overview — Synapside Guard" %>
 
-<div class="space-y-5" data-controller="auto-refresh" data-auto-refresh-interval-value="10000" data-auto-refresh-frame-id-value="overview_frame">
-  <!-- Top Command Header & Live Polling Controls -->
-  <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-    <div>
-      <div class="flex flex-wrap items-center gap-2.5">
-        <h1 class="text-2xl font-bold tracking-tight">Executive &amp; SOC Overview</h1>
-        <span class="px-2.5 py-0.5 rounded bg-primary/15 border border-primary/30 text-primary font-mono text-sm font-semibold">WINDOW::<%= (@window || "24h").upcase %></span>
-        <span class="px-2.5 py-0.5 rounded bg-base-100 border border-base-300 text-base-content/80 font-mono text-sm">ATOMIC_RAM // FAIL-OPEN</span>
-        <% if @overview["geoip_enabled"] %>
-          <span class="px-2.5 py-0.5 rounded bg-success/15 border border-success/30 text-success font-mono text-sm font-semibold">GEOIP::ACTIVE</span>
-        <% end %>
-      </div>
-      <p class="text-sm font-mono text-base-content/75 mt-1">// Real-time L7 traffic mitigation, policy posture, fleet sync, and active threat ledger</p>
+<div class="space-y-6" data-controller="auto-refresh" data-auto-refresh-interval-value="10000" data-auto-refresh-frame-id-value="overview_frame">
+  <!-- Header & Controls -->
+  <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+    <div class="flex items-center gap-2.5">
+      <h1 class="text-2xl font-semibold tracking-tight">Overview</h1>
+      <% if @overview["geoip_enabled"] %>
+        <span class="badge badge-success badge-soft badge-xs">GeoIP</span>
+      <% end %>
     </div>
 
     <div class="flex flex-wrap items-center gap-2">
-      <div class="join border border-base-300 bg-base-100 rounded-field overflow-hidden" role="group" aria-label="Time window">
+      <div role="group" aria-label="Time window" class="tabs tabs-box tabs-sm p-0.5">
         <% %w[1h 6h 24h 7d].each do |w| %>
           <%= link_to w.upcase, root_path(window: w),
                 data: { turbo_frame: "overview_frame" },
-                class: "join-item px-2.5 h-9 inline-flex items-center font-mono text-xs font-semibold transition-colors #{(@window || '24h') == w ? 'bg-primary text-primary-content' : 'hover:bg-base-200 text-base-content/75'}" %>
+                class: "tab text-xs font-medium px-3 #{(@window || '24h') == w ? 'tab-active' : ''}" %>
         <% end %>
       </div>
 
-      <label class="inline-flex items-center gap-2 h-9 px-3 rounded-field bg-base-100 border border-base-300 cursor-pointer font-mono text-sm">
-        <span class="w-2 h-2 rounded-full bg-primary live-dot" data-auto-refresh-target="indicator" aria-hidden="true"></span>
-        <span class="text-primary font-semibold">LIVE 10s</span>
-        <input type="checkbox" class="toggle toggle-sm toggle-primary" checked data-action="change->auto-refresh#toggle" aria-label="Auto-refresh every 10 seconds" />
+      <label class="inline-flex items-center gap-2 h-8 px-2.5 rounded-field bg-base-100 border border-base-300 shadow-xs cursor-pointer text-xs font-medium text-base-content/85">
+        <span class="status status-success" data-auto-refresh-target="indicator" aria-hidden="true"></span>
+        <span>Live</span>
+        <input type="checkbox" class="toggle toggle-xs toggle-success" checked data-action="change->auto-refresh#toggle" aria-label="Auto-refresh every 10 seconds" />
       </label>
 
-      <%= link_to root_path(window: @window || "24h"), data: { turbo_frame: "overview_frame" }, class: "btn btn-sm h-9 min-h-9 bg-base-100 border border-base-300 font-mono text-sm gap-1.5" do %>
-        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" class="w-4 h-4 text-primary" aria-hidden="true">
+      <%= link_to root_path(window: @window || "24h"), data: { turbo_frame: "overview_frame" }, class: "btn btn-sm h-8 min-h-8 bg-base-100 border-base-300 font-normal px-2.5", aria: { label: "Refresh overview" } do %>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" class="w-4 h-4 text-base-content/80" aria-hidden="true">
           <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h5M20 20v-5h-5M5.5 9A7 7 0 0118 7.5L20 9M4 15l2 1.5A7 7 0 0018.5 15" />
         </svg>
-        <span>Sync</span>
       <% end %>
     </div>
   </div>
@@ -63,7 +57,6 @@
       top_paths = Array(@overview["top_paths"])
       recent    = Array(@overview["recent_decisions"])
 
-      # Rich subsystem aggregations
       events    = Array(@recent_events)
       rules     = Array(@rules)
       agents    = Array(@agents)
@@ -82,8 +75,6 @@
       armed_alerts = alerts.count { |a| a["enabled"] }
       failing_alerts = alerts.count { |a| a["last_error"].present? }
 
-      # Recent telemetry window analytics (last 30 batches)
-      sample_reqs = events.sum { |e| e["req_count"].to_i }
       avg_latency = if @overview["avg_latency_ms"].to_f > 0
                       @overview["avg_latency_ms"].to_f.round(1)
                     elsif events.any?
@@ -105,427 +96,328 @@
                                   .transform_values(&:size)
                                   .sort_by { |_r, c| -c }
                                   .first(4)
-
-      latest_rev = [
-        recent.map { |d| d["revision_id"].to_i }.max.to_i,
-        agents.map { |a| a["last_cursor"].to_i }.max.to_i
-      ].max
     %>
 
-    <div class="space-y-5">
-      <!-- Row 1: 4 Signature KPI Cards with Real Interactive Hover Charts -->
-      <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-        <!-- KPI 1: Total Traffic -->
-        <div class="cyber-card p-5 flex flex-col justify-between gap-3">
-          <div class="space-y-1.5">
-            <div class="flex items-center justify-between gap-2">
-              <span class="text-sm text-base-content/75 font-medium">Total Traffic (<%= (@window || "24h").upcase %>)</span>
-              <span class="font-mono text-sm text-primary shrink-0"><%= avg_latency %>ms avg</span>
+    <div class="space-y-6">
+      <!-- KPI Row: Clean 3-line hierarchy -->
+      <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div class="card bg-base-100 border border-base-300">
+          <div class="card-body p-5 gap-3">
+            <div>
+              <div class="text-xs font-medium text-base-content/70">Total Requests</div>
+              <div class="flex items-baseline gap-2 mt-1">
+                <span class="text-2xl sm:text-3xl font-semibold tracking-tight tabular-nums text-base-content"><%= number_with_delimiter(total_reqs) %></span>
+                <% if total_delta %>
+                  <span class="inline-flex items-center px-1.5 py-0.5 rounded-md text-[11px] font-semibold tabular-nums <%= total_delta >= 0 ? 'bg-success/10 text-success' : 'bg-base-200 text-base-content/70' %>"><%= total_delta >= 0 ? "+#{total_delta}%" : "#{total_delta}%" %></span>
+                <% end %>
+              </div>
+              <div class="text-xs text-base-content/65 mt-1 tabular-nums"><%= avg_latency %> ms avg latency</div>
             </div>
-            <div class="flex items-baseline gap-2">
-              <span class="text-3xl font-bold tracking-tight tabular-nums"><%= number_with_delimiter(total_reqs) %></span>
-              <% if total_delta %>
-                <span class="text-xs font-mono font-semibold <%= total_delta >= 0 ? 'text-primary' : 'text-base-content/65' %>"><%= total_delta >= 0 ? "+#{total_delta}%" : "#{total_delta}%" %></span>
-              <% end %>
-            </div>
-            <div class="text-sm font-mono text-base-content/75 flex items-center justify-between gap-2 pt-0.5">
-              <span>Clean: <strong class="text-base-content"><%= number_with_delimiter(allowed_reqs) %></strong> (<%= clean_rate %>%)</span>
-              <%= link_to "Analytics →", analytics_path(range: @window || "24h"), data: { turbo_frame: "_top" }, class: "text-primary hover:underline shrink-0" %>
-            </div>
+            <div class="h-8 w-full"
+                 data-controller="chart"
+                 data-chart-mode-value="sparkline"
+                 data-chart-metric-value="total"
+                 data-chart-label-value="Requests"
+                 data-chart-color-value="primary"
+                 data-chart-height-value="32"
+                 data-chart-series-value="<%= ts_json %>"></div>
           </div>
-          <div class="h-10 w-full"
-               data-controller="chart"
-               data-chart-mode-value="sparkline"
-               data-chart-metric-value="total"
-               data-chart-label-value="Requests"
-               data-chart-color-value="primary"
-               data-chart-height-value="40"
-               data-chart-series-value="<%= ts_json %>"></div>
         </div>
 
-        <!-- KPI 2: Blocked at Edge -->
-        <div class="cyber-card p-5 flex flex-col justify-between gap-3">
-          <div class="space-y-1.5">
-            <div class="flex items-center justify-between gap-2">
-              <span class="text-sm text-base-content/75 font-medium">Blocked at Edge</span>
-              <span class="px-2 py-0.5 rounded bg-secondary/15 text-secondary font-mono text-sm font-semibold shrink-0"><%= block_rate %>% DROP</span>
+        <div class="card bg-base-100 border border-base-300">
+          <div class="card-body p-5 gap-3">
+            <div>
+              <div class="text-xs font-medium text-base-content/70">Blocked</div>
+              <div class="flex items-baseline gap-2 mt-1">
+                <span class="text-2xl sm:text-3xl font-semibold tracking-tight tabular-nums text-error"><%= number_with_delimiter(blocked_reqs) %></span>
+                <span class="inline-flex items-center px-1.5 py-0.5 rounded-md text-[11px] font-semibold tabular-nums bg-error/10 text-error"><%= block_rate %>%</span>
+              </div>
+              <div class="text-xs text-base-content/65 mt-1">Dropped in memory</div>
             </div>
-            <div class="flex items-baseline gap-2">
-              <span class="text-3xl font-bold tracking-tight tabular-nums text-secondary"><%= number_with_delimiter(blocked_reqs) %></span>
-              <% if blocked_delta %>
-                <span class="text-xs font-mono font-semibold <%= blocked_delta > 0 ? 'text-secondary' : 'text-base-content/65' %>"><%= blocked_delta >= 0 ? "+#{blocked_delta}%" : "#{blocked_delta}%" %></span>
-              <% end %>
-            </div>
-            <div class="text-sm font-mono text-base-content/75 flex items-center justify-between gap-2 pt-0.5">
-              <span>Dropped in RAM (0ms IO)</span>
-              <%= link_to "Attacks →", analytics_attacks_path(range: @window || "24h"), data: { turbo_frame: "_top" }, class: "text-secondary hover:underline shrink-0" %>
-            </div>
+            <div class="h-8 w-full"
+                 data-controller="chart"
+                 data-chart-mode-value="sparkline"
+                 data-chart-metric-value="blocked"
+                 data-chart-label-value="Blocked"
+                 data-chart-color-value="error"
+                 data-chart-height-value="32"
+                 data-chart-series-value="<%= ts_json %>"></div>
           </div>
-          <div class="h-10 w-full"
-               data-controller="chart"
-               data-chart-mode-value="sparkline"
-               data-chart-metric-value="blocked"
-               data-chart-label-value="Blocked"
-               data-chart-color-value="secondary"
-               data-chart-height-value="40"
-               data-chart-series-value="<%= ts_json %>"></div>
         </div>
 
-        <!-- KPI 3: Active Bans & Shadow Hits -->
-        <div class="cyber-card p-5 flex flex-col justify-between gap-3">
-          <div class="space-y-1.5">
-            <div class="flex items-center justify-between gap-2">
-              <span class="text-sm text-base-content/75 font-medium">Active Bans</span>
-              <span class="font-mono text-sm text-primary shrink-0">REV #<%= latest_rev %></span>
+        <div class="card bg-base-100 border border-base-300">
+          <div class="card-body p-5 gap-3">
+            <div>
+              <div class="text-xs font-medium text-base-content/70">Active Bans</div>
+              <div class="flex items-baseline gap-2 mt-1">
+                <span class="text-2xl sm:text-3xl font-semibold tracking-tight tabular-nums text-base-content"><%= number_with_delimiter(active_bans) %></span>
+                <% if dry_run_hits > 0 %>
+                  <span class="inline-flex items-center px-1.5 py-0.5 rounded-md text-[11px] font-semibold tabular-nums bg-warning/10 text-warning">+<%= number_with_delimiter(dry_run_hits) %> shadow</span>
+                <% end %>
+              </div>
+              <div class="text-xs text-base-content/65 mt-1"><%= system_allow_count + tenant_allow_count %> allowlisted</div>
             </div>
-            <div class="flex items-baseline gap-2.5">
-              <span class="text-3xl font-bold tracking-tight tabular-nums"><%= number_with_delimiter(active_bans) %></span>
-              <span class="text-sm font-mono text-base-content/75">+<%= number_with_delimiter(dry_run_hits) %> shadow</span>
-            </div>
-            <div class="text-sm font-mono text-base-content/75 flex items-center justify-between gap-2 pt-0.5">
-              <span>Allowlist: <%= system_allow_count + tenant_allow_count %> entries</span>
-              <%= link_to "Ledger →", decisions_path, data: { turbo_frame: "_top" }, class: "text-primary hover:underline shrink-0" %>
-            </div>
+            <div class="h-8 w-full"
+                 data-controller="chart"
+                 data-chart-mode-value="sparkline"
+                 data-chart-metric-value="bans_created"
+                 data-chart-label-value="Bans created"
+                 data-chart-color-value="error"
+                 data-chart-height-value="32"
+                 data-chart-series-value="<%= ts_json %>"></div>
           </div>
-          <div class="h-10 w-full"
-               data-controller="chart"
-               data-chart-mode-value="sparkline"
-               data-chart-metric-value="bans_created"
-               data-chart-label-value="Bans created"
-               data-chart-color-value="error"
-               data-chart-height-value="40"
-               data-chart-series-value="<%= ts_json %>"></div>
         </div>
 
-        <!-- KPI 4: Edge Nodes & Unique Sources -->
-        <div class="cyber-card p-5 flex flex-col justify-between gap-3">
-          <div class="space-y-1.5">
-            <div class="flex items-center justify-between gap-2">
-              <span class="text-sm text-base-content/75 font-medium">Edge Nodes &amp; Sources</span>
-              <span class="font-mono text-sm text-accent shrink-0"><%= armed_rules %> ARMED</span>
+        <div class="card bg-base-100 border border-base-300">
+          <div class="card-body p-5 gap-3">
+            <div>
+              <div class="text-xs font-medium text-base-content/70">Edge Agents</div>
+              <div class="flex items-baseline gap-2 mt-1">
+                <span class="text-2xl sm:text-3xl font-semibold tracking-tight tabular-nums text-base-content"><%= active_agents_kpi %></span>
+                <span class="text-xs font-medium text-base-content/65 tabular-nums">/ <%= [agents.size, active_agents_kpi].max %> online</span>
+              </div>
+              <div class="text-xs text-base-content/65 mt-1 tabular-nums"><%= number_with_delimiter(unique_ips_kpi) %> unique IPs</div>
             </div>
-            <div class="flex items-baseline gap-2">
-              <span class="text-3xl font-bold tracking-tight tabular-nums"><%= active_agents_kpi %></span>
-              <span class="text-sm font-mono text-base-content/75">/ <%= [agents.size, active_agents_kpi].max %> online · <%= number_with_delimiter(unique_ips_kpi) %> IPs</span>
-            </div>
-            <div class="text-sm font-mono text-base-content/75 flex items-center justify-between gap-2 pt-0.5">
-              <span>Policies: <%= rules.size %> (<%= custom_rules %> custom)</span>
-              <%= link_to "Matrix →", rules_path, data: { turbo_frame: "_top" }, class: "text-accent hover:underline shrink-0" %>
-            </div>
+            <div class="h-8 w-full"
+                 data-controller="chart"
+                 data-chart-mode-value="sparkline"
+                 data-chart-metric-value="unique_ips"
+                 data-chart-label-value="Unique IPs"
+                 data-chart-color-value="info"
+                 data-chart-height-value="32"
+                 data-chart-series-value="<%= ts_json %>"></div>
           </div>
-          <div class="h-10 w-full"
-               data-controller="chart"
-               data-chart-mode-value="sparkline"
-               data-chart-metric-value="unique_ips"
-               data-chart-label-value="Unique IPs"
-               data-chart-color-value="accent"
-               data-chart-height-value="40"
-               data-chart-series-value="<%= ts_json %>"></div>
         </div>
       </div>
 
-      <!-- Row 1.5: Interactive Hero Time-Series Chart -->
-      <div class="cyber-card p-5 space-y-3"
+      <!-- Time-Series Chart -->
+      <div class="card bg-base-100 border border-base-300/80"
            data-controller="chart"
            data-chart-mode-value="timeseries"
            data-chart-height-value="240"
            data-chart-zoom-url-value="<%= analytics_path %>"
            data-chart-series-value="<%= ts_json %>">
-        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <div>
-            <h2 class="text-base font-semibold tracking-tight">Live L7 Traffic, Drops &amp; Latency Timeline</h2>
-            <p class="text-xs font-mono text-base-content/70">Hover any bucket for exact counts · Click legend to toggle series · Drag to zoom into Analytics</p>
+        <div class="card-body p-5 gap-4">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <h2 class="text-sm font-semibold">Traffic &amp; Latency</h2>
+            <div class="flex flex-wrap items-center gap-4 text-xs font-medium text-base-content/75">
+              <button type="button" data-series-key="allowed" data-action="click->chart#toggleSeries" class="inline-flex items-center gap-1.5 cursor-pointer hover:text-base-content">
+                <span class="w-2 h-2 rounded-full bg-primary" aria-hidden="true"></span><span>Allowed</span>
+              </button>
+              <button type="button" data-series-key="blocked" data-action="click->chart#toggleSeries" class="inline-flex items-center gap-1.5 cursor-pointer hover:text-base-content">
+                <span class="w-2 h-2 rounded-full bg-error" aria-hidden="true"></span><span>Blocked</span>
+              </button>
+              <button type="button" data-series-key="latency" data-action="click->chart#toggleSeries" class="inline-flex items-center gap-1.5 cursor-pointer hover:text-base-content">
+                <span class="w-2.5 h-0.5 bg-info rounded-full" aria-hidden="true"></span><span>Latency</span>
+              </button>
+              <%= link_to "Analytics →", analytics_path(range: @window || "24h"), data: { turbo_frame: "_top" }, class: "link link-hover text-primary font-medium" %>
+            </div>
           </div>
-          <div class="flex flex-wrap items-center gap-3 text-xs font-mono">
-            <button type="button" data-series-key="allowed" data-action="click->chart#toggleSeries" class="inline-flex items-center gap-1.5 cursor-pointer hover:opacity-80">
-              <span class="w-2.5 h-2.5 rounded-sm bg-primary"></span><span>Allowed</span>
-            </button>
-            <button type="button" data-series-key="blocked" data-action="click->chart#toggleSeries" class="inline-flex items-center gap-1.5 cursor-pointer hover:opacity-80">
-              <span class="w-2.5 h-2.5 rounded-sm bg-secondary"></span><span>Blocked</span>
-            </button>
-            <button type="button" data-series-key="latency" data-action="click->chart#toggleSeries" class="inline-flex items-center gap-1.5 cursor-pointer hover:opacity-80">
-              <span class="w-3 h-0.5 bg-accent"></span><span>Latency (ms)</span>
-            </button>
-            <span class="inline-flex items-center gap-1.5 text-base-content/70">
-              <span class="w-2 h-2 rounded-full bg-error"></span><span>Ban Event</span>
-            </span>
-            <%= link_to "Open Full Analytics →", analytics_path(range: @window || "24h"), data: { turbo_frame: "_top" }, class: "text-primary font-semibold hover:underline" %>
-          </div>
+          <div class="w-full min-h-[240px]" data-chart-target="canvas"></div>
         </div>
-        <div class="w-full min-h-[240px]" data-chart-target="canvas"></div>
       </div>
 
-      <!-- Row 2: Analytical Summary Bento (Traffic Telemetry Breakdown + Subsystem Posture Matrix) -->
-      <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        <!-- Left (7 cols): Traffic & Mitigation Telemetry Intelligence -->
-        <div class="lg:col-span-7 cyber-card p-5 flex flex-col justify-between space-y-5">
-          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-base-300">
-            <div>
-              <h2 class="text-base font-semibold tracking-tight">L7 Traffic &amp; Mitigation Breakdown</h2>
-              <p class="text-sm font-mono text-base-content/75">Edge verdict ratio, HTTP status profile, and active host distribution</p>
-            </div>
-            <%= link_to "Inspect Windows →", traffic_path, data: { turbo_frame: "_top" }, class: "text-sm font-mono text-primary hover:underline shrink-0" %>
-          </div>
-
-          <!-- Verdict Distribution Progress Bars -->
-          <div class="space-y-3.5">
-            <div class="space-y-1.5">
-              <div class="flex items-center justify-between text-sm font-mono">
-                <span class="flex items-center gap-2">
-                  <span class="w-2 h-2 rounded-full bg-primary" aria-hidden="true"></span>
-                  <span class="text-base-content/90">Allowed Clean Requests</span>
-                </span>
-                <span class="tabular-nums font-semibold"><%= number_with_delimiter(allowed_reqs) %> <span class="text-base-content/75">(<%= clean_rate %>%)</span></span>
-              </div>
-              <progress class="progress progress-primary w-full h-2" value="<%= allowed_reqs %>" max="<%= [total_reqs, 1].max %>"></progress>
+      <!-- Breakdown & Posture -->
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <div class="lg:col-span-7 card bg-base-100 border border-base-300/80">
+          <div class="card-body p-5 gap-5">
+            <div class="flex items-center justify-between gap-2">
+              <h2 class="text-sm font-semibold">L7 Traffic &amp; Mitigation Breakdown</h2>
+              <%= link_to "View events", traffic_path, data: { turbo_frame: "_top" }, class: "link link-hover text-xs text-primary font-medium shrink-0" %>
             </div>
 
-            <div class="space-y-1.5">
-              <div class="flex items-center justify-between text-sm font-mono">
-                <span class="flex items-center gap-2">
-                  <span class="w-2 h-2 rounded-full bg-secondary" aria-hidden="true"></span>
-                  <span class="text-base-content/90">Mitigated / Blocked at Edge (403 &amp; 429)</span>
-                </span>
-                <span class="tabular-nums font-semibold text-secondary"><%= number_with_delimiter(blocked_reqs) %> <span class="text-base-content/75">(<%= block_rate %>%)</span></span>
-              </div>
-              <progress class="progress progress-secondary w-full h-2" value="<%= blocked_reqs %>" max="<%= [total_reqs, 1].max %>"></progress>
-            </div>
-
-            <div class="space-y-1.5">
-              <div class="flex items-center justify-between text-sm font-mono">
-                <span class="flex items-center gap-2">
-                  <span class="w-2 h-2 rounded-full bg-accent" aria-hidden="true"></span>
-                  <span class="text-base-content/90">Shadow / Dry-Run Detections (Observed, Not Dropped)</span>
-                </span>
-                <span class="tabular-nums font-semibold text-accent"><%= number_with_delimiter(dry_run_hits) %> <span class="text-base-content/75">hits</span></span>
-              </div>
-              <progress class="progress progress-accent w-full h-1.5" value="<%= dry_run_hits %>" max="<%= [total_reqs, dry_run_hits, 1].max %>"></progress>
-            </div>
-          </div>
-
-          <!-- HTTP Status Class Telemetry Grid (from recent 5s windows) -->
-          <div class="space-y-2">
-            <div class="flex flex-wrap items-center justify-between gap-2 text-sm font-mono text-base-content/75 uppercase tracking-wider">
-              <span>// Recent Batch HTTP Profile (<%= events.size %> windows &bull; <%= number_with_delimiter(sample_reqs) %> reqs)</span>
-              <span>Mean Latency: <strong class="text-primary"><%= avg_latency %>ms</strong></span>
-            </div>
-            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-              <div class="rounded-field bg-base-200/70 border border-base-300 p-3">
-                <div class="font-mono text-sm text-success font-semibold">2xx / 3xx OK</div>
-                <div class="text-xl font-bold tabular-nums mt-0.5"><%= number_with_delimiter(ok_2xx_3xx) %></div>
-                <div class="text-sm font-mono text-base-content/75">nominal upstream</div>
-              </div>
-
-              <div class="rounded-field bg-base-200/70 border border-base-300 p-3">
-                <div class="font-mono text-sm text-warning font-semibold">401 / 404 PROBE</div>
-                <div class="text-xl font-bold tabular-nums mt-0.5"><%= number_with_delimiter(probe_401_404) %></div>
-                <div class="text-sm font-mono text-base-content/75">auth / dir scans</div>
-              </div>
-
-              <div class="rounded-field bg-base-200/70 border border-base-300 p-3">
-                <div class="font-mono text-sm text-secondary font-semibold">403 / 429 WAF</div>
-                <div class="text-xl font-bold tabular-nums mt-0.5 text-secondary"><%= number_with_delimiter(waf_403_429) %></div>
-                <div class="text-sm font-mono text-base-content/75">bouncer drops</div>
-              </div>
-
-              <div class="rounded-field bg-base-200/70 border border-base-300 p-3">
-                <div class="font-mono text-sm text-error font-semibold">5xx ORIGIN</div>
-                <div class="text-xl font-bold tabular-nums mt-0.5"><%= number_with_delimiter(err_5xx) %></div>
-                <div class="text-sm font-mono text-base-content/75">fail-open safe</div>
-              </div>
-            </div>
-          </div>
-
-          <!-- Active Protected Hosts & Top Triggered Rules Strip -->
-          <div class="pt-3 border-t border-base-300 grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div class="space-y-1.5">
-              <div class="text-sm font-mono uppercase tracking-wider text-base-content/75">// Active Protected Hosts</div>
-              <% if top_hosts.empty? %>
-                <div class="text-sm font-mono text-base-content/75">No host batches sampled in current window</div>
-              <% else %>
-                <div class="flex flex-wrap gap-1.5">
-                  <% top_hosts.each do |host, count| %>
-                    <%= link_to traffic_path(host: (host == "default" ? nil : host)), data: { turbo_frame: "_top" }, class: "px-2.5 py-1 rounded bg-base-200 hover:border-primary/50 border border-base-300 font-mono text-sm flex items-center gap-1.5 transition-colors" do %>
-                      <span class="truncate max-w-36"><%= host %></span>
-                      <span class="text-primary font-semibold"><%= number_with_delimiter(count) %></span>
-                    <% end %>
-                  <% end %>
+            <div class="space-y-3.5">
+              <div class="space-y-1.5">
+                <div class="flex items-center justify-between text-xs">
+                  <span class="text-base-content/75">Allowed</span>
+                  <span class="tabular-nums font-medium"><%= number_with_delimiter(allowed_reqs) %> <span class="text-base-content/65">(<%= clean_rate %>%)</span></span>
                 </div>
-              <% end %>
-            </div>
-
-            <div class="space-y-1.5">
-              <div class="text-sm font-mono uppercase tracking-wider text-base-content/75">// Top Triggering Analyzers</div>
-              <% if rule_trigger_counts.empty? %>
-                <div class="text-sm font-mono text-base-content/75">No rule triggers in recent ledger</div>
-              <% else %>
-                <div class="flex flex-wrap gap-1.5">
-                  <% rule_trigger_counts.each do |reason, count| %>
-                    <%= link_to rules_path, data: { turbo_frame: "_top" }, class: "px-2.5 py-1 rounded bg-primary/10 hover:bg-primary/20 border border-primary/25 font-mono text-sm text-primary flex items-center gap-1.5 transition-colors" do %>
-                      <span><%= reason %></span>
-                      <span class="font-bold">&times;<%= count %></span>
-                    <% end %>
-                  <% end %>
-                </div>
-              <% end %>
-            </div>
-          </div>
-        </div>
-
-        <!-- Right (5 cols): Control Plane Defense Posture & Subsystem Matrix -->
-        <div class="lg:col-span-5 cyber-card p-5 flex flex-col justify-between space-y-4">
-          <div class="flex items-center justify-between gap-2 pb-3 border-b border-base-300">
-            <div>
-              <h2 class="text-base font-semibold tracking-tight">Defense Posture &amp; Subsystems</h2>
-              <p class="text-sm font-mono text-base-content/75">Live readiness across policies, fleet, and SOC alerts</p>
-            </div>
-            <span class="px-2.5 py-0.5 rounded bg-primary/15 border border-primary/30 text-primary font-mono text-sm font-semibold shrink-0">
-              <%= @api_error.present? ? "DEGRADED" : "OPERATIONAL" %>
-            </span>
-          </div>
-
-          <div class="space-y-3">
-            <!-- Subsystem 1: Detection Rules Matrix -->
-            <div class="rounded-field bg-base-200/60 border border-base-300 p-3.5 space-y-2">
-              <div class="flex items-center justify-between">
-                <div class="flex items-center gap-2">
-                  <span class="w-2 h-2 rounded-full <%= armed_rules > 0 ? 'bg-primary' : 'bg-warning' %>" aria-hidden="true"></span>
-                  <span class="text-sm font-semibold">Detection Rules Matrix</span>
-                </div>
-                <%= link_to "Tune →", rules_path, data: { turbo_frame: "_top" }, class: "font-mono text-sm text-primary hover:underline" %>
+                <progress class="progress progress-primary w-full h-1.5" value="<%= allowed_reqs %>" max="<%= [total_reqs, 1].max %>"></progress>
               </div>
-              <div class="flex flex-wrap gap-1.5 font-mono text-sm">
-                <span class="badge badge-primary badge-soft"><%= armed_rules %> armed</span>
-                <span class="badge badge-secondary badge-soft"><%= shadow_rules %> shadow</span>
-                <span class="badge badge-outline"><%= custom_rules %> custom routes</span>
-                <span class="badge <%= good_bots_on ? 'badge-success badge-soft' : 'badge-ghost' %>">
-                  FCrDNS Bots: <%= good_bots_on ? "ON" : "OFF" %>
-                </span>
-                <% if ai_guard_rule %>
-                  <span class="badge <%= ai_guard_rule['enabled'] ? 'badge-accent badge-soft' : 'badge-ghost' %>">
-                    AI Guard: <%= ai_guard_rule["enabled"] ? (ai_guard_rule["dry_run"] ? "SHADOW" : "ENFORCED") : "OFF" %>
-                  </span>
-                <% end %>
+
+              <div class="space-y-1.5">
+                <div class="flex items-center justify-between text-xs">
+                  <span class="text-base-content/75">Blocked (403 &amp; 429)</span>
+                  <span class="tabular-nums font-medium"><%= number_with_delimiter(blocked_reqs) %> <span class="text-base-content/65">(<%= block_rate %>%)</span></span>
+                </div>
+                <progress class="progress progress-error w-full h-1.5" value="<%= blocked_reqs %>" max="<%= [total_reqs, 1].max %>"></progress>
+              </div>
+
+              <div class="space-y-1.5">
+                <div class="flex items-center justify-between text-xs">
+                  <span class="text-base-content/75">Shadow hits</span>
+                  <span class="tabular-nums font-medium"><%= number_with_delimiter(dry_run_hits) %></span>
+                </div>
+                <progress class="progress progress-warning w-full h-1.5" value="<%= dry_run_hits %>" max="<%= [total_reqs, dry_run_hits, 1].max %>"></progress>
               </div>
             </div>
 
-            <!-- Subsystem 2: Edge Bouncer Fleet -->
-            <div class="rounded-field bg-base-200/60 border border-base-300 p-3.5 space-y-2">
-              <div class="flex items-center justify-between">
-                <div class="flex items-center gap-2">
-                  <span class="w-2 h-2 rounded-full <%= active_agents_kpi > 0 ? 'bg-primary live-dot' : 'bg-base-300' %>" aria-hidden="true"></span>
-                  <span class="text-sm font-semibold">Edge Bouncer Fleet (Traefik v3)</span>
-                </div>
-                <%= link_to "Nodes →", agents_path, data: { turbo_frame: "_top" }, class: "font-mono text-sm text-primary hover:underline" %>
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-4 border-t border-base-300/70">
+              <div class="rounded-lg bg-base-200/65 border border-base-300/60 px-3 py-2.5">
+                <div class="text-xs font-medium text-base-content/70">2xx / 3xx</div>
+                <div class="text-lg font-semibold tabular-nums mt-0.5 text-base-content"><%= number_with_delimiter(ok_2xx_3xx) %></div>
               </div>
-              <% if agents.empty? %>
-                <div class="text-sm font-mono text-base-content/75 flex items-center justify-between gap-2">
-                  <span>No registered nodes yet</span>
-                  <%= link_to "Generate Coolify YAML", agents_path(tab: "deploy"), data: { turbo_frame: "_top" }, class: "text-primary hover:underline" %>
-                </div>
-              <% else %>
-                <div class="space-y-1">
-                  <% agents.first(3).each do |ag| %>
-                    <div class="flex items-center justify-between text-sm font-mono">
-                      <span class="truncate text-base-content/90"><%= ag["name"] %></span>
-                      <span class="flex items-center gap-2 shrink-0">
-                        <span class="text-primary">#<%= ag["last_cursor"] %></span>
-                        <span class="<%= ag['is_active'] ? 'text-success' : 'text-base-content/75' %>"><%= ag["is_active"] ? "ONLINE" : "IDLE" %></span>
-                      </span>
+              <div class="rounded-lg bg-base-200/65 border border-base-300/60 px-3 py-2.5">
+                <div class="text-xs font-medium text-base-content/70">401 / 404</div>
+                <div class="text-lg font-semibold tabular-nums mt-0.5 text-base-content"><%= number_with_delimiter(probe_401_404) %></div>
+              </div>
+              <div class="rounded-lg bg-base-200/65 border border-base-300/60 px-3 py-2.5">
+                <div class="text-xs font-medium text-base-content/70">403 / 429</div>
+                <div class="text-lg font-semibold tabular-nums text-error mt-0.5"><%= number_with_delimiter(waf_403_429) %></div>
+              </div>
+              <div class="rounded-lg bg-base-200/65 border border-base-300/60 px-3 py-2.5">
+                <div class="text-xs font-medium text-base-content/70">5xx Origin</div>
+                <div class="text-lg font-semibold tabular-nums mt-0.5 text-base-content"><%= number_with_delimiter(err_5xx) %></div>
+              </div>
+            </div>
+
+            <% if top_hosts.any? || rule_trigger_counts.any? %>
+              <div class="pt-4 border-t border-base-200 grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div class="space-y-1.5">
+                  <div class="text-xs text-base-content/70">Active Hosts</div>
+                  <% if top_hosts.empty? %>
+                    <div class="text-xs text-base-content/45">None</div>
+                  <% else %>
+                    <div class="flex flex-wrap gap-1.5">
+                      <% top_hosts.each do |host, count| %>
+                        <%= link_to traffic_path(host: (host == "default" ? nil : host)), data: { turbo_frame: "_top" }, class: "badge badge-ghost badge-sm gap-1 font-mono" do %>
+                          <span class="truncate max-w-36"><%= host %></span>
+                          <span class="text-base-content/70 tabular-nums"><%= number_with_delimiter(count) %></span>
+                        <% end %>
+                      <% end %>
                     </div>
                   <% end %>
                 </div>
-              <% end %>
-            </div>
 
-            <!-- Subsystem 3: Mandatory Allowlist Safety Barrier -->
-            <div class="rounded-field bg-base-200/60 border border-base-300 p-3.5 flex items-center justify-between gap-2">
-              <div class="space-y-0.5">
-                <div class="flex items-center gap-2">
-                  <span class="w-2 h-2 rounded-full bg-success" aria-hidden="true"></span>
-                  <span class="text-sm font-semibold">Allowlist Safety Barrier</span>
-                </div>
-                <div class="text-sm font-mono text-base-content/75">
-                  <%= system_allow_count %> system CIDRs &bull; <%= tenant_allow_count %> tenant exemptions
-                </div>
-              </div>
-              <%= link_to "Manage →", allowlist_index_path, data: { turbo_frame: "_top" }, class: "font-mono text-sm text-primary hover:underline shrink-0" %>
-            </div>
-
-            <!-- Subsystem 4: SOC Alert Dispatchers -->
-            <div class="rounded-field bg-base-200/60 border border-base-300 p-3.5 flex items-center justify-between gap-2">
-              <div class="space-y-0.5">
-                <div class="flex items-center gap-2">
-                  <span class="w-2 h-2 rounded-full <%= failing_alerts > 0 ? 'bg-error' : (armed_alerts > 0 ? 'bg-primary' : 'bg-base-300') %>" aria-hidden="true"></span>
-                  <span class="text-sm font-semibold">SOC Alert Dispatchers</span>
-                </div>
-                <div class="text-sm font-mono text-base-content/75">
-                  <%= armed_alerts %> armed / <%= alerts.size %> channels
-                  <% if failing_alerts > 0 %>
-                    <span class="text-error font-semibold">&bull; <%= failing_alerts %> failing</span>
+                <div class="space-y-1.5">
+                  <div class="text-xs text-base-content/70">Triggered Rules</div>
+                  <% if rule_trigger_counts.empty? %>
+                    <div class="text-xs text-base-content/45">None</div>
+                  <% else %>
+                    <div class="flex flex-wrap gap-1.5">
+                      <% rule_trigger_counts.each do |reason, count| %>
+                        <%= link_to rules_path, data: { turbo_frame: "_top" }, class: "badge badge-ghost badge-sm gap-1 font-mono" do %>
+                          <span><%= reason %></span>
+                          <span class="text-base-content/70">&times;<%= count %></span>
+                        <% end %>
+                      <% end %>
+                    </div>
                   <% end %>
                 </div>
               </div>
-              <%= link_to "Alerts →", alerts_path, data: { turbo_frame: "_top" }, class: "font-mono text-sm text-primary hover:underline shrink-0" %>
-            </div>
+            <% end %>
           </div>
+        </div>
 
-          <!-- Quick Operator Action Bar -->
-          <div class="pt-3 border-t border-base-300 grid grid-cols-2 gap-2">
-            <%= link_to "+ Manual IP Ban", decisions_path(open: "new"), data: { turbo_frame: "_top" }, class: "btn btn-sm h-9 bg-primary text-primary-content border-0 neon-glow font-mono" %>
-            <%= link_to "+ Scoped Rule", rules_path(open: "new"), data: { turbo_frame: "_top" }, class: "btn btn-sm h-9 bg-base-200 hover:border-primary/60 border border-base-300 font-mono" %>
+        <div class="lg:col-span-5 card bg-base-100 border border-base-300/80">
+          <div class="card-body p-5 gap-4 justify-between">
+            <div class="flex items-center justify-between gap-2">
+              <h2 class="text-sm font-semibold">Defense Posture &amp; Subsystems</h2>
+              <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold <%= @api_error.present? ? 'bg-warning/12 text-warning' : 'bg-success/12 text-success' %>">
+                <span class="status <%= @api_error.present? ? 'status-warning' : 'status-success' %>" aria-hidden="true"></span>
+                <%= @api_error.present? ? "Degraded" : "Operational" %>
+              </span>
+            </div>
+
+            <div class="divide-y divide-base-300/70 text-sm">
+              <div class="py-3 flex items-center justify-between gap-3">
+                <div>
+                  <div class="font-semibold text-sm text-base-content">Detection Rules</div>
+                  <div class="text-xs text-base-content/70 mt-0.5">
+                    <%= armed_rules %> armed &middot; <%= shadow_rules %> shadow &middot; <%= custom_rules %> custom
+                  </div>
+                  <div class="text-xs text-base-content/65 mt-0.5">
+                    FCrDNS Bots: <%= good_bots_on ? "ON" : "OFF" %><% if ai_guard_rule %> &middot; AI Guard: <%= ai_guard_rule["enabled"] ? (ai_guard_rule["dry_run"] ? "Shadow" : "Enforced") : "Off" %><% end %>
+                  </div>
+                </div>
+                <%= link_to "Configure", rules_path, data: { turbo_frame: "_top" }, class: "btn btn-ghost btn-xs text-primary font-semibold shrink-0" %>
+              </div>
+
+              <div class="py-3 flex items-center justify-between gap-3">
+                <div class="min-w-0">
+                  <div class="font-semibold text-sm text-base-content">Edge Agents</div>
+                  <% if agents.empty? %>
+                    <div class="text-xs text-base-content/70 mt-0.5">No agents connected</div>
+                  <% else %>
+                    <div class="text-xs text-base-content/70 mt-0.5 truncate">
+                      <%= agents.first(2).map { |a| a["name"] }.join(", ") %>
+                    </div>
+                  <% end %>
+                </div>
+                <%= link_to "Manage", agents_path, data: { turbo_frame: "_top" }, class: "btn btn-ghost btn-xs text-primary font-semibold shrink-0" %>
+              </div>
+
+              <div class="py-3 flex items-center justify-between gap-3">
+                <div>
+                  <div class="font-semibold text-sm text-base-content">Allowlist</div>
+                  <div class="text-xs text-base-content/70 mt-0.5">
+                    <%= system_allow_count %> system &middot; <%= tenant_allow_count %> tenant
+                  </div>
+                </div>
+                <%= link_to "Manage", allowlist_index_path, data: { turbo_frame: "_top" }, class: "btn btn-ghost btn-xs text-primary font-semibold shrink-0" %>
+              </div>
+
+              <div class="py-3 flex items-center justify-between gap-3">
+                <div>
+                  <div class="font-semibold text-sm text-base-content">Alert Channels</div>
+                  <div class="text-xs text-base-content/70 mt-0.5">
+                    <%= armed_alerts %> active / <%= alerts.size %> total
+                    <% if failing_alerts > 0 %>
+                      <span class="text-error font-semibold">&middot; <%= failing_alerts %> failing</span>
+                    <% end %>
+                  </div>
+                </div>
+                <%= link_to "Alerts", alerts_path, data: { turbo_frame: "_top" }, class: "btn btn-ghost btn-xs text-primary font-semibold shrink-0" %>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-2 gap-2 pt-2">
+              <%= link_to "Ban IP", decisions_path(open: "new"), data: { turbo_frame: "_top" }, class: "btn btn-sm btn-primary" %>
+              <%= link_to "New Rule", rules_path(open: "new"), data: { turbo_frame: "_top" }, class: "btn btn-sm bg-base-100 border-base-300/80" %>
+            </div>
           </div>
         </div>
       </div>
 
-      <!-- Row 3: Dual Threat Intelligence Ranking Tables (Top Blocked IPs + Top Targeted Paths) -->
-      <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
-        <!-- Top Offending Source IPs -->
-        <div class="cyber-card overflow-hidden">
-          <div class="px-5 py-4 border-b border-base-300 flex items-center justify-between gap-2">
-            <div>
-              <h2 class="text-base font-semibold tracking-tight">Top Blocked Source IPs (24h)</h2>
-              <p class="text-sm font-mono text-base-content/75">Highest-volume offending IPs dropped at proxy edge</p>
-            </div>
-            <%= link_to "Blocked stream →", traffic_path(blocked: "1"), data: { turbo_frame: "_top" }, class: "text-sm font-mono text-primary hover:underline shrink-0" %>
+      <!-- Threat Tables -->
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div class="card bg-base-100 border border-base-300/80 overflow-hidden">
+          <div class="px-5 py-4 flex items-center justify-between gap-2">
+            <h2 class="text-sm font-semibold">Top Blocked Source IPs (24h)</h2>
+            <%= link_to "View all", traffic_path(blocked: "1"), data: { turbo_frame: "_top" }, class: "link link-hover text-xs text-primary font-medium shrink-0" %>
           </div>
 
           <% if top_ips.empty? %>
-            <div class="py-10 px-5 text-center space-y-1">
-              <div class="text-sm font-semibold text-base-content/85">Zero blocked IPs in the last 24 hours</div>
-              <p class="text-sm font-mono text-base-content/70">// All inbound sources cleared current edge snapshot</p>
-            </div>
+            <div class="py-10 px-5 text-center text-sm text-base-content/70 border-t border-base-200">No blocked IPs in the last 24 hours.</div>
           <% else %>
             <% max_ip_count = [top_ips.map { |r| r["count"].to_i }.max.to_i, 1].max %>
             <div tabindex="0" role="region" aria-label="Top Blocked IPs" class="overflow-x-auto">
               <table class="table">
                 <thead>
-                  <tr class="border-b border-base-300 bg-base-200/50 font-mono text-sm uppercase text-base-content/75">
-                    <th class="w-10">#</th>
+                  <tr class="text-xs font-medium text-base-content/70 border-b border-base-200">
                     <th>Source IP</th>
-                    <th class="w-28">Concentration</th>
+                    <th class="w-24"></th>
                     <th class="text-right">Dropped</th>
                     <th class="text-right">Share</th>
-                    <th class="text-right">Action</th>
+                    <th class="text-right"></th>
                   </tr>
                 </thead>
                 <tbody>
-                  <% top_ips.each_with_index do |row, idx| %>
+                  <% top_ips.each do |row| %>
                     <% count = row["count"].to_i %>
                     <% share = blocked_reqs > 0 ? ((count.to_f / blocked_reqs) * 100).round(1) : 0.0 %>
-                    <tr class="hover:bg-base-200/45 border-b border-base-300/60">
-                      <td class="font-mono text-sm text-base-content/75"><%= idx + 1 %></td>
-                      <th scope="row" class="font-mono text-sm font-semibold text-primary">
-                        <%= link_to row["key"], traffic_path(ip: row["key"]), data: { turbo_frame: "_top" }, class: "hover:underline" %>
+                    <tr class="hover:bg-base-200/30 border-b border-base-200/70 last:border-b-0">
+                      <th scope="row" class="font-mono text-sm font-medium">
+                        <%= link_to row["key"], traffic_path(ip: row["key"]), data: { turbo_frame: "_top" }, class: "hover:text-primary hover:underline" %>
                         <%= geoip_badge(row) %>
                       </th>
                       <td>
-                        <progress class="progress progress-secondary w-24 h-1.5" value="<%= count %>" max="<%= max_ip_count %>"></progress>
+                        <progress class="progress progress-error w-20 h-1.5" value="<%= count %>" max="<%= max_ip_count %>"></progress>
                       </td>
-                      <td class="text-right font-mono text-sm font-semibold tabular-nums"><%= number_with_delimiter(count) %></td>
-                      <td class="text-right font-mono text-sm text-base-content/75 tabular-nums"><%= share %>%</td>
+                      <td class="text-right text-sm font-medium tabular-nums"><%= number_with_delimiter(count) %></td>
+                      <td class="text-right text-xs text-base-content/70 tabular-nums"><%= share %>%</td>
                       <td class="text-right">
-                        <%= link_to "Inspect", traffic_path(ip: row["key"]), data: { turbo_frame: "_top" }, class: "btn btn-sm bg-base-200 hover:border-primary/60 border border-base-300 font-mono" %>
+                        <%= link_to "Inspect", traffic_path(ip: row["key"]), data: { turbo_frame: "_top" }, class: "btn btn-ghost btn-xs text-base-content/70 hover:text-base-content" %>
                       </td>
                     </tr>
                   <% end %>
@@ -535,46 +427,37 @@
           <% end %>
         </div>
 
-        <!-- Top Targeted Endpoints -->
-        <div class="cyber-card overflow-hidden">
-          <div class="px-5 py-4 border-b border-base-300 flex items-center justify-between gap-2">
-            <div>
-              <h2 class="text-base font-semibold tracking-tight">Top Targeted Endpoints (24h)</h2>
-              <p class="text-sm font-mono text-base-content/75">Most hit LGPD-sanitized paths across all hosts</p>
-            </div>
-            <%= link_to "Scope route →", rules_path(open: "new"), data: { turbo_frame: "_top" }, class: "text-sm font-mono text-primary hover:underline shrink-0" %>
+        <div class="card bg-base-100 border border-base-300/80 overflow-hidden">
+          <div class="px-5 py-4 flex items-center justify-between gap-2">
+            <h2 class="text-sm font-semibold">Top Targeted Endpoints (24h)</h2>
+            <%= link_to "Create rule", rules_path(open: "new"), data: { turbo_frame: "_top" }, class: "link link-hover text-xs text-primary font-medium shrink-0" %>
           </div>
 
           <% if top_paths.empty? %>
-            <div class="py-10 px-5 text-center space-y-1">
-              <div class="text-sm font-semibold text-base-content/85">No endpoint telemetry recorded yet</div>
-              <p class="text-sm font-mono text-base-content/70">// Connect an Edge Agent to begin 5s aggregated batch ingestion</p>
-            </div>
+            <div class="py-10 px-5 text-center text-sm text-base-content/70 border-t border-base-200">No endpoint telemetry yet.</div>
           <% else %>
             <% max_path_count = [top_paths.map { |r| r["count"].to_i }.max.to_i, 1].max %>
             <div tabindex="0" role="region" aria-label="Top Targeted Endpoints" class="overflow-x-auto">
               <table class="table">
                 <thead>
-                  <tr class="border-b border-base-300 bg-base-200/50 font-mono text-sm uppercase text-base-content/75">
-                    <th class="w-10">#</th>
-                    <th>Endpoint Path</th>
-                    <th class="w-28">Volume</th>
+                  <tr class="text-xs font-medium text-base-content/70 border-b border-base-200">
+                    <th>Path</th>
+                    <th class="w-24"></th>
                     <th class="text-right">Requests</th>
                     <th class="text-right">Share</th>
                   </tr>
                 </thead>
                 <tbody>
-                  <% top_paths.each_with_index do |row, idx| %>
+                  <% top_paths.each do |row| %>
                     <% count = row["count"].to_i %>
                     <% share = total_reqs > 0 ? ((count.to_f / total_reqs) * 100).round(1) : 0.0 %>
-                    <tr class="hover:bg-base-200/45 border-b border-base-300/60">
-                      <td class="font-mono text-sm text-base-content/75"><%= idx + 1 %></td>
+                    <tr class="hover:bg-base-200/30 border-b border-base-200/70 last:border-b-0">
                       <th scope="row" class="font-mono text-sm font-normal truncate max-w-xs" title="<%= row["key"] %>"><%= row["key"] %></th>
                       <td>
-                        <progress class="progress progress-primary w-24 h-1.5" value="<%= count %>" max="<%= max_path_count %>"></progress>
+                        <progress class="progress progress-primary w-20 h-1.5" value="<%= count %>" max="<%= max_path_count %>"></progress>
                       </td>
-                      <td class="text-right font-mono text-sm font-semibold tabular-nums"><%= number_with_delimiter(count) %></td>
-                      <td class="text-right font-mono text-sm text-base-content/75 tabular-nums"><%= share %>%</td>
+                      <td class="text-right text-sm font-medium tabular-nums"><%= number_with_delimiter(count) %></td>
+                      <td class="text-right text-xs text-base-content/70 tabular-nums"><%= share %>%</td>
                     </tr>
                   <% end %>
                 </tbody>
@@ -584,76 +467,59 @@
         </div>
       </div>
 
-      <!-- Row 4: Recent Edge Enforcement Ledger -->
-      <div class="cyber-card overflow-hidden">
-        <div class="px-5 py-4 border-b border-base-300 flex items-center justify-between gap-2">
-          <div>
-            <h2 class="text-base font-semibold tracking-tight">Recent Edge Enforcement Decisions</h2>
-            <p class="text-sm font-mono text-base-content/75">Latest automated and manual verdicts streamed via monotonic revision cursor</p>
-          </div>
-          <div class="flex items-center gap-3 shrink-0">
-            <span class="text-sm font-mono text-primary"><%= active_bans %> active</span>
-            <%= link_to "Full ledger →", decisions_path, data: { turbo_frame: "_top" }, class: "text-sm font-mono text-base-content/80 hover:text-primary" %>
-          </div>
+      <!-- Recent Decisions -->
+      <div class="card bg-base-100 border border-base-300/80 overflow-hidden">
+        <div class="px-5 py-4 flex items-center justify-between gap-2">
+          <h2 class="text-sm font-semibold">Recent Decisions</h2>
+          <%= link_to "View all", decisions_path, data: { turbo_frame: "_top" }, class: "link link-hover text-xs text-primary font-medium" %>
         </div>
 
         <% if recent.empty? %>
-          <div class="px-5 py-10 text-center space-y-2">
-            <div class="text-sm font-semibold text-base-content/85">No active threat verdicts in current ledger</div>
-            <p class="text-sm font-mono text-base-content/70">// Layer 1 analyzers and manual blocks will stream here automatically</p>
-          </div>
+          <div class="px-5 py-10 text-center text-sm text-base-content/70 border-t border-base-200">No decisions recorded yet.</div>
         <% else %>
           <div tabindex="0" role="region" aria-label="Recent Edge Decisions" class="overflow-x-auto">
             <table class="table">
               <thead>
-                <tr class="border-b border-base-300 bg-base-200/50 font-mono text-sm uppercase text-base-content/75">
-                  <th>Rev</th>
+                <tr class="text-xs font-medium text-base-content/70 border-b border-base-200">
                   <th>Target</th>
                   <th>Verdict</th>
-                  <th>HTTP</th>
-                  <th>Analyzer / Reason</th>
+                  <th>Status</th>
+                  <th>Reason</th>
                   <th>Expires</th>
                   <th>Updated</th>
-                  <th class="text-right">Action</th>
+                  <th class="text-right"></th>
                 </tr>
               </thead>
               <tbody>
                 <% recent.each do |d| %>
                   <% is_shadow = d["dry_run"] %>
                   <% is_ban = d["action"] == "ban" && !is_shadow %>
-                  <tr class="hover:bg-base-200/45 border-b border-base-300/60">
-                    <td class="font-mono text-sm text-primary">#<%= d["revision_id"] %></td>
-                    <th scope="row" class="font-mono text-sm font-semibold">
-                      <div class="flex items-center gap-2">
-                        <span><%= d["target_value"] %></span>
-                        <span class="badge badge-ghost uppercase font-mono"><%= d["target_type"] %></span>
-                      </div>
+                  <tr class="hover:bg-base-200/30 border-b border-base-200/70 last:border-b-0">
+                    <th scope="row" class="font-mono text-sm font-medium">
+                      <%= d["target_value"] %>
                     </th>
                     <td>
                       <% if is_shadow %>
-                        <span class="badge badge-secondary badge-soft font-mono">SHADOW</span>
+                        <span class="badge badge-warning badge-soft badge-sm">Shadow</span>
                       <% elsif is_ban %>
-                        <span class="badge badge-primary badge-soft font-mono">BAN</span>
+                        <span class="badge badge-error badge-soft badge-sm">Ban</span>
                       <% else %>
-                        <span class="badge badge-ghost font-mono">UNBAN</span>
+                        <span class="badge badge-ghost badge-sm">Unban</span>
                       <% end %>
                     </td>
-                    <td><span class="badge <%= http_status_badge_class(d["status_code"]) %> font-mono"><%= d["status_code"] %></span></td>
-                    <td class="font-mono text-sm text-base-content/90"><%= d["reason"] %></td>
-                    <td class="font-mono text-sm text-base-content/75 whitespace-nowrap">
-                      <%= d["expires_at"].present? ? format_timestamp(d["expires_at"]) : "PERMANENT" %>
+                    <td><span class="badge badge-sm <%= http_status_badge_class(d["status_code"]) %> font-mono"><%= d["status_code"] %></span></td>
+                    <td class="font-mono text-xs text-base-content/75"><%= d["reason"] %></td>
+                    <td class="text-xs text-base-content/65 whitespace-nowrap">
+                      <%= d["expires_at"].present? ? format_timestamp(d["expires_at"]) : "Permanent" %>
                     </td>
-                    <td class="font-mono text-sm text-base-content/75 whitespace-nowrap">
-                      <span><%= format_timestamp(d["updated_at"]) %></span>
-                      <% if (rel = format_relative_time(d["updated_at"])) %>
-                        <span class="text-primary ml-1">(<%= rel %>)</span>
-                      <% end %>
+                    <td class="text-xs text-base-content/65 whitespace-nowrap">
+                      <%= format_relative_time(d["updated_at"]) || format_timestamp(d["updated_at"]) %>
                     </td>
                     <td class="text-right">
                       <% if d["target_type"] == "ip" %>
-                        <%= link_to "Inspect", traffic_path(ip: d["target_value"]), data: { turbo_frame: "_top" }, class: "btn btn-sm bg-base-200 hover:border-primary/60 border border-base-300 font-mono" %>
+                        <%= link_to "Inspect", traffic_path(ip: d["target_value"]), data: { turbo_frame: "_top" }, class: "btn btn-ghost btn-xs text-base-content/70 hover:text-base-content" %>
                       <% else %>
-                        <%= link_to "Manage", decisions_path, data: { turbo_frame: "_top" }, class: "btn btn-sm bg-base-200 hover:border-primary/60 border border-base-300 font-mono" %>
+                        <%= link_to "Manage", decisions_path, data: { turbo_frame: "_top" }, class: "btn btn-ghost btn-xs text-base-content/70 hover:text-base-content" %>
                       <% end %>
                     </td>
                   </tr>

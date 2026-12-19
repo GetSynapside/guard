@@ -8,7 +8,7 @@ let sharedTooltip = null
 function getTooltip() {
   if (sharedTooltip && document.body.contains(sharedTooltip)) return sharedTooltip
   sharedTooltip = document.createElement("div")
-  sharedTooltip.className = "fixed z-50 pointer-events-none hidden px-3 py-2 rounded-lg bg-base-100/95 backdrop-blur-md border border-primary/40 shadow-2xl text-xs font-mono text-base-content transition-opacity duration-75"
+  sharedTooltip.className = "fixed z-50 pointer-events-none hidden px-3 py-2 rounded-box bg-base-100 border border-base-300 shadow-lg text-xs text-base-content transition-opacity duration-75"
   sharedTooltip.style.maxWidth = "280px"
   document.body.appendChild(sharedTooltip)
   return sharedTooltip
@@ -18,9 +18,29 @@ function hideTooltip() {
   if (sharedTooltip) sharedTooltip.classList.add("hidden")
 }
 
-function showTooltip(event, html) {
+function tipHeader(text, className = "text-primary font-semibold mb-1") {
+  const div = document.createElement("div")
+  div.className = className
+  div.textContent = text
+  return div
+}
+
+function tipRow(label, value, rowClass = "", valueClass = "") {
+  const row = document.createElement("div")
+  row.className = `flex justify-between gap-4 ${rowClass}`.trim()
+  const l = document.createElement("span")
+  l.textContent = label
+  const v = document.createElement("span")
+  v.className = `tabular-nums font-medium ${valueClass}`.trim()
+  v.textContent = value
+  row.appendChild(l)
+  row.appendChild(v)
+  return row
+}
+
+function showTooltip(event, nodes) {
   const tip = getTooltip()
-  tip.innerHTML = html
+  tip.replaceChildren(...nodes)
   tip.classList.remove("hidden")
   const pad = 14
   const rect = tip.getBoundingClientRect()
@@ -124,7 +144,7 @@ export default class extends Controller {
   render() {
     const data = Array.isArray(this.seriesValue) ? this.seriesValue : []
     const host = this.renderTarget || this.element
-    host.innerHTML = ""
+    host.replaceChildren()
 
     switch (this.modeValue) {
       case "sparkline":
@@ -190,31 +210,31 @@ export default class extends Controller {
 
       const bar = svgEl("rect", {
         x: x, y: y, width: barW, height: h, rx: 2,
-        fill: v === 0 ? mutedCol : (isLast ? primaryCol : primaryCol),
-        opacity: v === 0 ? "0.45" : (isLast ? "1" : "0.62"),
+        fill: v === 0 ? mutedCol : primaryCol,
+        opacity: v === 0 ? "0.5" : (isLast ? "0.95" : "0.62"),
         class: "transition-opacity duration-100"
       })
 
       const buildTip = () => {
-        const lines = [
-          `<div class="text-primary font-semibold mb-1">${fmtTs(d.ts)}</div>`,
-          `<div class="flex justify-between gap-4"><span>${this.labelValue}</span><span class="font-bold">${fmtNum(v)}</span></div>`
+        const nodes = [
+          tipHeader(fmtTs(d.ts)),
+          tipRow(this.labelValue, fmtNum(v), "", "font-bold")
         ]
         if (metric === "total" && d.blocked !== undefined) {
-          lines.push(`<div class="flex justify-between gap-4 text-base-content/75"><span>Allowed</span><span>${fmtNum(d.allowed)}</span></div>`)
-          lines.push(`<div class="flex justify-between gap-4 text-secondary"><span>Blocked</span><span>${fmtNum(d.blocked)}</span></div>`)
+          nodes.push(tipRow("Allowed", fmtNum(d.allowed), "text-base-content/75"))
+          nodes.push(tipRow("Blocked", fmtNum(d.blocked), "text-error"))
           if (d.avg_dur_ms > 0) {
-            lines.push(`<div class="flex justify-between gap-4 text-base-content/75"><span>Latency</span><span>${d.avg_dur_ms}ms</span></div>`)
+            nodes.push(tipRow("Latency", `${d.avg_dur_ms}ms`, "text-base-content/75"))
           }
         } else if (metric === "blocked" && d.total > 0) {
           const pct = ((Number(d.blocked || 0) / Number(d.total)) * 100).toFixed(1)
-          lines.push(`<div class="flex justify-between gap-4 text-base-content/75"><span>Drop rate</span><span>${pct}%</span></div>`)
+          nodes.push(tipRow("Drop rate", `${pct}%`, "text-base-content/75"))
         } else if (metric === "bans_created") {
-          lines.push(`<div class="flex justify-between gap-4 text-base-content/75"><span>Shadow hits</span><span>${fmtNum(d.shadow_hits)}</span></div>`)
+          nodes.push(tipRow("Shadow hits", fmtNum(d.shadow_hits), "text-base-content/75"))
         } else if (metric === "unique_ips") {
-          lines.push(`<div class="flex justify-between gap-4 text-base-content/75"><span>Latency</span><span>${d.avg_dur_ms || 0}ms</span></div>`)
+          nodes.push(tipRow("Latency", `${d.avg_dur_ms || 0}ms`, "text-base-content/75"))
         }
-        return lines.join("")
+        return nodes
       }
 
       hit.addEventListener("mouseenter", (e) => {
@@ -224,7 +244,7 @@ export default class extends Controller {
       })
       hit.addEventListener("mousemove", (e) => showTooltip(e, buildTip()))
       hit.addEventListener("mouseleave", () => {
-        bar.setAttribute("opacity", v === 0 ? "0.45" : (isLast ? "1" : "0.62"))
+        bar.setAttribute("opacity", v === 0 ? "0.5" : (isLast ? "0.95" : "0.62"))
         bar.setAttribute("fill", v === 0 ? mutedCol : primaryCol)
         hideTooltip()
       })
@@ -256,12 +276,11 @@ export default class extends Controller {
       class: "select-none"
     })
 
-    const gridCol = cssVar("--color-base-300", "#334155")
-    const textCol = cssVar("--color-base-content", "#e2e8f0")
+    const gridCol = cssVar("--color-base-300", "#e5e7eb")
+    const textCol = cssVar("--color-base-content", "#1f2937")
     const primaryCol = this.colorToken("primary")
-    const secondaryCol = this.colorToken("secondary")
-    const accentCol = this.colorToken("accent")
     const errorCol = this.colorToken("error")
+    const latencyCol = this.colorToken("info")
 
     const showAllowed = !this.hiddenSeries.has("allowed")
     const showBlocked = !this.hiddenSeries.has("blocked")
@@ -270,9 +289,9 @@ export default class extends Controller {
     if (data.length === 0) {
       const msg = svgEl("text", {
         x: width / 2, y: height / 2, "text-anchor": "middle",
-        fill: textCol, opacity: "0.55", "font-size": 13, "font-family": "monospace"
+        fill: textCol, opacity: "0.45", "font-size": 12
       })
-      msg.textContent = "No telemetry buckets recorded for this window"
+      msg.textContent = "No data for this window"
       svg.appendChild(msg)
       host.appendChild(svg)
       return
@@ -289,19 +308,19 @@ export default class extends Controller {
       const y = padT + plotH - ratio * plotH
       svg.appendChild(svgEl("line", {
         x1: padL, y1: y, x2: padL + plotW, y2: y,
-        stroke: gridCol, "stroke-width": 1, "stroke-dasharray": i === 0 ? "none" : "3 4", opacity: "0.55"
+        stroke: gridCol, "stroke-width": 1, "stroke-dasharray": i === 0 ? "none" : "3 3", opacity: i === 0 ? "1" : "0.65"
       }))
       const lbl = svgEl("text", {
-        x: padL - 8, y: y + 4, "text-anchor": "end",
-        fill: textCol, opacity: "0.65", "font-size": 10, "font-family": "monospace"
+        x: padL - 8, y: y + 3.5, "text-anchor": "end",
+        fill: textCol, opacity: "0.72", "font-size": 10.5, "font-weight": "500"
       })
       lbl.textContent = fmtNum(Math.round(ratio * maxReq))
       svg.appendChild(lbl)
 
       if (showLatency) {
         const latLbl = svgEl("text", {
-          x: padL + plotW + 8, y: y + 4, "text-anchor": "start",
-          fill: accentCol, opacity: "0.8", "font-size": 10, "font-family": "monospace"
+          x: padL + plotW + 8, y: y + 3.5, "text-anchor": "start",
+          fill: latencyCol, opacity: "0.92", "font-size": 10.5, "font-weight": "500"
         })
         latLbl.textContent = `${Math.round(ratio * maxLat)}ms`
         svg.appendChild(latLbl)
@@ -309,7 +328,7 @@ export default class extends Controller {
     }
 
     const step = plotW / data.length
-    const barW = Math.max(3, Math.min(28, step * 0.68))
+    const barW = Math.max(3, Math.min(22, step * 0.6))
 
     // Stacked Bars + Ban markers
     data.forEach((d, idx) => {
@@ -323,22 +342,22 @@ export default class extends Controller {
         const h = Math.max(2, (allowed / maxReq) * plotH)
         currentTop -= h
         svg.appendChild(svgEl("rect", {
-          x: bx, y: currentTop, width: barW, height: h, rx: 1.5,
-          fill: primaryCol, opacity: "0.78"
+          x: bx, y: currentTop, width: barW, height: h, rx: 3,
+          fill: primaryCol, opacity: "0.92"
         }))
       }
       if (blocked > 0) {
         const h = Math.max(2, (blocked / maxReq) * plotH)
         currentTop -= h
         svg.appendChild(svgEl("rect", {
-          x: bx, y: currentTop, width: barW, height: h, rx: 1.5,
-          fill: secondaryCol, opacity: "0.95"
+          x: bx, y: currentTop, width: barW, height: h, rx: 3,
+          fill: errorCol, opacity: "0.94"
         }))
       }
       if (Number(d.bans_created || 0) > 0) {
         svg.appendChild(svgEl("circle", {
           cx: cx, cy: Math.max(padT + 5, currentTop - 6), r: 3.5,
-          fill: errorCol, stroke: cssVar("--color-base-100", "#0f172a"), "stroke-width": 1.2
+          fill: errorCol, stroke: cssVar("--color-base-100", "#ffffff"), "stroke-width": 1.2
         }))
       }
 
@@ -347,7 +366,7 @@ export default class extends Controller {
       if (idx % every === 0 || idx === data.length - 1) {
         const tx = svgEl("text", {
           x: cx, y: height - 8, "text-anchor": "middle",
-          fill: textCol, opacity: "0.65", "font-size": 10, "font-family": "monospace"
+          fill: textCol, opacity: "0.72", "font-size": 10.5, "font-weight": "500"
         })
         tx.textContent = fmtTs(d.ts, true)
         svg.appendChild(tx)
@@ -362,8 +381,8 @@ export default class extends Controller {
         return `${x.toFixed(1)},${y.toFixed(1)}`
       }).join(" ")
       svg.appendChild(svgEl("polyline", {
-        points: pts, fill: "none", stroke: accentCol, "stroke-width": 2,
-        "stroke-linejoin": "round", "stroke-linecap": "round", opacity: "0.9"
+        points: pts, fill: "none", stroke: latencyCol, "stroke-width": 2,
+        "stroke-linejoin": "round", "stroke-linecap": "round", opacity: "0.92"
       }))
     }
 
@@ -417,18 +436,25 @@ export default class extends Controller {
       }
 
       const dropPct = Number(d.total || 0) > 0 ? ((Number(d.blocked || 0) / Number(d.total)) * 100).toFixed(1) : "0.0"
-      const html = [
-        `<div class="text-primary font-semibold border-b border-base-300 pb-1 mb-1.5">${fmtTs(d.ts)}</div>`,
-        `<div class="flex justify-between gap-4"><span>Total</span><span class="font-bold">${fmtNum(d.total)}</span></div>`,
-        `<div class="flex justify-between gap-4"><span class="text-primary">Allowed</span><span>${fmtNum(d.allowed)}</span></div>`,
-        `<div class="flex justify-between gap-4"><span class="text-secondary">Blocked (${dropPct}%)</span><span class="font-semibold">${fmtNum(d.blocked)}</span></div>`,
-        `<div class="flex justify-between gap-4 text-base-content/75"><span>4xx / 5xx</span><span>${fmtNum(d.status_4xx)} / ${fmtNum(d.status_5xx)}</span></div>`,
-        `<div class="flex justify-between gap-4 text-base-content/75"><span>Avg Latency</span><span>${d.avg_dur_ms || 0}ms</span></div>`,
-        `<div class="flex justify-between gap-4 text-base-content/75"><span>Unique IPs</span><span>${fmtNum(d.unique_ips)}</span></div>`,
-        Number(d.bans_created || 0) > 0 ? `<div class="flex justify-between gap-4 text-error font-semibold mt-0.5"><span>Bans Created</span><span>+${fmtNum(d.bans_created)}</span></div>` : "",
-        this.zoomUrlValue ? `<div class="text-[10px] text-base-content/55 mt-1.5 pt-1 border-t border-base-300/60">Drag to zoom into range</div>` : ""
-      ].join("")
-      showTooltip(e, html)
+      const nodes = [
+        tipHeader(fmtTs(d.ts), "text-primary font-semibold border-b border-base-300 pb-1 mb-1.5"),
+        tipRow("Total", fmtNum(d.total), "", "font-bold"),
+        tipRow("Allowed", fmtNum(d.allowed), "text-primary"),
+        tipRow(`Blocked (${dropPct}%)`, fmtNum(d.blocked), "text-error", "font-semibold"),
+        tipRow("4xx / 5xx", `${fmtNum(d.status_4xx)} / ${fmtNum(d.status_5xx)}`, "text-base-content/75"),
+        tipRow("Avg Latency", `${d.avg_dur_ms || 0}ms`, "text-base-content/75"),
+        tipRow("Unique IPs", fmtNum(d.unique_ips), "text-base-content/75")
+      ]
+      if (Number(d.bans_created || 0) > 0) {
+        nodes.push(tipRow("Bans Created", `+${fmtNum(d.bans_created)}`, "text-error font-semibold mt-0.5"))
+      }
+      if (this.zoomUrlValue) {
+        const hint = document.createElement("div")
+        hint.className = "text-[10px] text-base-content/55 mt-1.5 pt-1 border-t border-base-300"
+        hint.textContent = "Drag to zoom into range"
+        nodes.push(hint)
+      }
+      showTooltip(e, nodes)
     })
 
     const finishDrag = (e) => {
@@ -484,13 +510,14 @@ export default class extends Controller {
     })
 
     const primaryCol = this.colorToken("primary")
-    const emptyCol = cssVar("--color-base-200", "#1e293b")
-    const textCol = cssVar("--color-base-content", "#e2e8f0")
+    const emptyCol = cssVar("--color-base-200", "#eef1f6")
+    const emptyStroke = cssVar("--color-base-300", "#cfd6e2")
+    const textCol = cssVar("--color-base-content", "#111827")
 
     for (let h = 0; h < 24; h += 3) {
       const lbl = svgEl("text", {
         x: padL + h * cellW + cellW / 2, y: 12, "text-anchor": "middle",
-        fill: textCol, opacity: "0.6", "font-size": 9, "font-family": "monospace"
+        fill: textCol, opacity: "0.72", "font-size": 10, "font-weight": "500"
       })
       lbl.textContent = `${String(h).padStart(2, "0")}h`
       svg.appendChild(lbl)
@@ -500,7 +527,7 @@ export default class extends Controller {
       const y = padT + dow * (cellH + 3)
       const lbl = svgEl("text", {
         x: padL - 6, y: y + cellH / 2 + 3, "text-anchor": "end",
-        fill: textCol, opacity: "0.7", "font-size": 10, "font-family": "monospace"
+        fill: textCol, opacity: "0.78", "font-size": 10.5, "font-weight": "500"
       })
       lbl.textContent = dayLabel
       svg.appendChild(lbl)
@@ -512,17 +539,19 @@ export default class extends Controller {
         const rect = svgEl("rect", {
           x: padL + h * cellW + 1, y: y, width: cellW - 2, height: cellH, rx: 3,
           fill: val > 0 ? primaryCol : emptyCol,
-          opacity: val > 0 ? (0.18 + ratio * 0.82).toFixed(2) : "0.75",
+          stroke: val > 0 ? "none" : emptyStroke,
+          "stroke-width": val > 0 ? 0 : 0.75,
+          opacity: val > 0 ? (0.28 + ratio * 0.72).toFixed(2) : "1",
           class: "cursor-pointer transition-opacity"
         })
         const tip = () => {
           const blk = Number(cell.blocked || 0)
           const pct = val > 0 ? ((blk / val) * 100).toFixed(1) : "0.0"
           return [
-            `<div class="text-primary font-semibold mb-1">${dayLabel} ${String(h).padStart(2, "0")}:00 UTC</div>`,
-            `<div class="flex justify-between gap-4"><span>Requests</span><span class="font-bold">${fmtNum(val)}</span></div>`,
-            `<div class="flex justify-between gap-4 text-secondary"><span>Blocked</span><span>${fmtNum(blk)} (${pct}%)</span></div>`
-          ].join("")
+            tipHeader(`${dayLabel} ${String(h).padStart(2, "0")}:00 UTC`),
+            tipRow("Requests", fmtNum(val), "", "font-bold"),
+            tipRow("Blocked", `${fmtNum(blk)} (${pct}%)`, "text-error")
+          ]
         }
         rect.addEventListener("mouseenter", (e) => showTooltip(e, tip()))
         rect.addEventListener("mousemove", (e) => showTooltip(e, tip()))
@@ -561,7 +590,7 @@ export default class extends Controller {
       }))
       const t = svgEl("text", {
         x: cx, y: cy + 4, "text-anchor": "middle",
-        fill: cssVar("--color-base-content", "#e2e8f0"), opacity: "0.6", "font-size": 12, "font-family": "monospace"
+        fill: cssVar("--color-base-content", "#141417"), opacity: "0.65", "font-size": 12, "font-weight": "600"
       })
       t.textContent = "0"
       svg.appendChild(t)
@@ -583,11 +612,15 @@ export default class extends Controller {
         class: "cursor-pointer transition-all duration-150"
       })
       const pct = (frac * 100).toFixed(1)
-      const tip = () => [
-        `<div class="font-semibold mb-1" style="color:${col}">${d.label || d.key}</div>`,
-        `<div class="flex justify-between gap-4"><span>Count</span><span class="font-bold">${fmtNum(val)}</span></div>`,
-        `<div class="flex justify-between gap-4 text-base-content/75"><span>Share</span><span>${pct}%</span></div>`
-      ].join("")
+      const tip = () => {
+        const hdr = tipHeader(d.label || d.key, "font-semibold mb-1")
+        hdr.style.color = col
+        return [
+          hdr,
+          tipRow("Count", fmtNum(val), "", "font-bold"),
+          tipRow("Share", `${pct}%`, "text-base-content/75")
+        ]
+      }
       seg.addEventListener("mouseenter", (e) => {
         seg.setAttribute("stroke-width", strokeW + 4)
         showTooltip(e, tip())
@@ -609,12 +642,12 @@ export default class extends Controller {
 
     const centerVal = svgEl("text", {
       x: cx, y: cy + 2, "text-anchor": "middle",
-      fill: cssVar("--color-base-content", "#f8fafc"), "font-size": 16, "font-weight": "700", "font-family": "monospace"
+      fill: cssVar("--color-base-content", "#141417"), "font-size": 17, "font-weight": "700"
     })
     centerVal.textContent = fmtNum(total)
     const centerLbl = svgEl("text", {
       x: cx, y: cy + 16, "text-anchor": "middle",
-      fill: cssVar("--color-base-content", "#f8fafc"), opacity: "0.6", "font-size": 9, "font-family": "monospace"
+      fill: cssVar("--color-base-content", "#141417"), opacity: "0.68", "font-size": 9.5, "font-weight": "600", "letter-spacing": "0.06em"
     })
     centerLbl.textContent = "TOTAL"
     svg.appendChild(centerVal)

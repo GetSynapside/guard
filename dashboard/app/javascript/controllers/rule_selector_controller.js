@@ -78,6 +78,10 @@ export default class extends Controller {
     for (const tab of this.tabTargets) {
       const selected = tab.dataset.ruleId === ruleId
       tab.setAttribute("aria-selected", selected ? "true" : "false")
+      tab.classList.toggle("bg-base-200", selected)
+      tab.classList.toggle("text-base-content", selected)
+      tab.classList.toggle("font-semibold", selected)
+      tab.classList.toggle("text-base-content/75", !selected)
       tab.tabIndex = selected ? 0 : -1
       if (selected && moveFocus) {
         tab.focus()
