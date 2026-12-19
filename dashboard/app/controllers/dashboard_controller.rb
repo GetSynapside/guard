@@ -4,6 +4,7 @@ class DashboardController < ApplicationController
   def index
     @window = ALLOWED_WINDOWS.include?(params[:window].to_s) ? params[:window].to_s : "24h"
     @overview = guard_api.overview(window: @window)
+    @attacks_summary = safe_fetch({}) { guard_api.analytics_attacks(range: @window) }
     @recent_events = safe_fetch([]) { guard_api.events(limit: 30) }
     @rules = safe_fetch([]) { guard_api.rules }
     @agents = safe_fetch([]) { guard_api.agents }
@@ -27,6 +28,7 @@ class DashboardController < ApplicationController
       "top_paths" => [],
       "recent_decisions" => []
     }
+    @attacks_summary = {}
     @recent_events = []
     @rules = []
     @agents = []

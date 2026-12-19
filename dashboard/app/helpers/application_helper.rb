@@ -266,13 +266,13 @@ module ApplicationHelper
       parts << tag.span(cc, class: "badge badge-ghost badge-xs font-mono")
     end
     if asn > 0
-      label = org.present? ? "AS#{asn} · #{truncate(org, length: 22)}" : "AS#{asn}"
-      parts << tag.span(label, class: "font-mono text-xs text-base-content/70", title: (org.present? ? "AS#{asn} #{org}" : "AS#{asn}"))
+      label = org.present? ? "AS#{asn} · #{truncate(org, length: 18)}" : "AS#{asn}"
+      parts << tag.span(label, class: "font-mono text-[11px] text-base-content/70 truncate max-w-[160px]", title: (org.present? ? "AS#{asn} #{org}" : "AS#{asn}"))
     end
     if dc
-      parts << tag.span("DC", class: "badge badge-warning badge-soft badge-xs font-mono", title: "Datacenter / Cloud ASN (adaptive rigor)")
+      parts << tag.span("DC", class: "badge badge-warning badge-soft badge-xs font-mono shrink-0", title: "Datacenter / Cloud ASN (adaptive rigor)")
     end
 
-    tag.div(safe_join(parts, " "), class: "flex flex-wrap items-center gap-1 mt-1 font-normal")
+    tag.div(safe_join(parts, " "), class: "flex flex-nowrap items-center gap-1 mt-1 font-normal whitespace-nowrap")
   end
 end

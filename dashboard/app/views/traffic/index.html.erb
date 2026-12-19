@@ -86,7 +86,7 @@
           </div>
         <% else %>
           <div tabindex="0" role="region" aria-label="Aggregated Traffic Events" class="overflow-x-auto">
-            <table class="table">
+            <table class="table table-sm w-full">
               <thead>
                 <tr class="text-xs font-medium text-base-content/70 border-b border-base-200">
                   <th>Time</th>
@@ -108,14 +108,14 @@
                       <%= link_to ev["client_ip"], traffic_path(ip: ev["client_ip"], blocked: params[:blocked]), class: "hover:text-primary hover:underline", title: "Filter by this IP" %>
                       <%= geoip_badge(ev) %>
                     </th>
-                    <td class="font-mono text-xs text-base-content/75 whitespace-nowrap">
+                    <td class="font-mono text-xs text-base-content/75 whitespace-nowrap max-w-[200px] truncate" title="<%= ev["host"] %>">
                       <% if ev["host"].present? %>
                         <%= link_to ev["host"], traffic_path(host: ev["host"], blocked: params[:blocked]), class: "hover:text-primary hover:underline" %>
                       <% else %>
                         <span class="text-base-content/40">—</span>
                       <% end %>
                     </td>
-                    <td class="max-w-xs">
+                    <td class="max-w-[280px]">
                       <div class="flex items-center gap-1.5">
                         <span class="badge badge-xs <%= http_method_badge_class(ev["method"]) %> font-mono"><%= ev["method"] %></span>
                         <span class="font-mono text-xs truncate" title="<%= ev["path"] %>"><%= ev["path"] %></span>

@@ -96,6 +96,26 @@
                                   .transform_values(&:size)
                                   .sort_by { |_r, c| -c }
                                   .first(4)
+
+      atk_summary = @attacks_summary.is_a?(Hash) ? @attacks_summary : {}
+      geo_enabled = @overview["geoip_enabled"] == true
+      geo_countries = Array(atk_summary["top_countries"]).first(8)
+      if geo_countries.empty? && Array(@overview["top_countries"]).any?
+        geo_countries = Array(@overview["top_countries"]).first(8).map do |c|
+          { "key" => c["key"], "total" => c["count"].to_i, "blocked" => c["count"].to_i }
+        end
+      end
+      dc_total_reqs = atk_summary["datacenter_requests"].to_i
+      dc_blocked_reqs = atk_summary["datacenter_blocked"].to_i
+      res_blocked_reqs = atk_summary["residential_blocked"].to_i
+      res_total_reqs = [total_reqs - dc_total_reqs, 0].max
+      geo_has_network = geo_enabled && total_reqs > 0 && (dc_total_reqs > 0 || dc_blocked_reqs > 0 || res_blocked_reqs > 0 || geo_countries.any?)
+      dc_network_series = [
+        { "key" => "datacenter", "label" => "Datacenter / Cloud", "total" => dc_total_reqs, "color" => "warning" },
+        { "key" => "residential", "label" => "Residential / ISP", "total" => res_total_reqs, "color" => "primary" }
+      ]
+      dc_share_pct = total_reqs > 0 ? ((dc_total_reqs.to_f / total_reqs) * 100).round(1) : 0.0
+      res_share_pct = total_reqs > 0 ? (100.0 - dc_share_pct).round(1) : 0.0
     %>
 
     <div class="space-y-6">
@@ -376,6 +396,124 @@
               <%= link_to "New Rule", rules_path(open: "new"), data: { turbo_frame: "_top" }, class: "btn btn-sm bg-base-100 border-base-300/80" %>
             </div>
           </div>
+        </div>
+      </div>
+
+      <!-- Origin & Network Intelligence (GeoIP / ASN — degrades gracefully when MaxMind DBs are not loaded) -->
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <div class="lg:col-span-7 card bg-base-100 border border-base-300/80 overflow-hidden">
+          <div class="px-5 py-4 flex items-center justify-between gap-2">
+            <div>
+              <h2 class="text-sm font-semibold">Attack &amp; Traffic Origin (<%= (@window || "24h").upcase %>)</h2>
+              <p class="text-xs text-base-content/60 mt-0.5">Top countries by blocked attacks and request volume</p>
+            </div>
+            <%= link_to "Full breakdown", analytics_attacks_path(range: @window || "24h"), data: { turbo_frame: "_top" }, class: "link link-hover text-xs text-primary font-medium shrink-0" %>
+          </div>
+
+          <% if !geo_enabled && geo_countries.empty? %>
+            <div class="py-10 px-5 text-center border-t border-base-200 space-y-2">
+              <div class="text-sm font-medium text-base-content/75">GeoIP data unavailable</div>
+              <p class="text-xs text-base-content/60 max-w-md mx-auto">Configure a free MaxMind GeoLite2 license key to visualize where traffic and attacks originate.</p>
+              <%= link_to "Configure GeoIP", settings_path, data: { turbo_frame: "_top" }, class: "btn btn-xs btn-primary mt-1" %>
+            </div>
+          <% elsif geo_countries.empty? %>
+            <div class="py-10 px-5 text-center text-sm text-base-content/70 border-t border-base-200">
+              No country-attributed requests recorded in this window yet.
+            </div>
+          <% else %>
+            <% max_c_val = [geo_countries.map { |c| [c["total"].to_i, c["blocked"].to_i].max }.max.to_i, 1].max %>
+            <div class="px-5 pb-5 pt-3 border-t border-base-200 space-y-3">
+              <% geo_countries.each do |c| %>
+                <% c_key = c["key"].to_s.presence || "Unknown" %>
+                <% c_blocked = c["blocked"].to_i %>
+                <% c_total = [c["total"].to_i, c_blocked].max %>
+                <div class="space-y-1">
+                  <div class="flex items-center justify-between text-xs gap-2">
+                    <div class="flex items-center gap-2 min-w-0">
+                      <span class="badge badge-ghost badge-xs font-mono"><%= c_key %></span>
+                      <%= link_to analytics_explorer_path(range: @window || "24h", country: c_key),
+                            data: { turbo_frame: "_top" },
+                            class: "font-medium hover:text-primary hover:underline truncate" do %>
+                        <%= c_key %>
+                      <% end %>
+                    </div>
+                    <div class="flex items-center gap-3 font-mono tabular-nums shrink-0 text-base-content/75">
+                      <span><%= number_with_delimiter(c_total) %> req</span>
+                      <% if c_blocked > 0 %>
+                        <span class="text-error font-semibold"><%= number_with_delimiter(c_blocked) %> blocked</span>
+                      <% end %>
+                    </div>
+                  </div>
+                  <div class="w-full h-2 rounded-full bg-base-200 overflow-hidden flex">
+                    <% bar_pct = ((c_total.to_f / max_c_val) * 100).round(1) %>
+                    <% blocked_pct = c_total > 0 ? ((c_blocked.to_f / c_total) * 100).round(1) : 0.0 %>
+                    <div class="h-full bg-primary/70 flex overflow-hidden rounded-full" style="width: <%= bar_pct %>%">
+                      <% if blocked_pct > 0 %>
+                        <div class="h-full bg-error" style="width: <%= blocked_pct %>%"></div>
+                      <% end %>
+                    </div>
+                  </div>
+                </div>
+              <% end %>
+            </div>
+          <% end %>
+        </div>
+
+        <div class="lg:col-span-5 card bg-base-100 border border-base-300/80 overflow-hidden">
+          <div class="px-5 py-4 flex items-center justify-between gap-2">
+            <div>
+              <h2 class="text-sm font-semibold">Datacenter vs Residential / ISP</h2>
+              <p class="text-xs text-base-content/60 mt-0.5">Network origin split (<%= (@window || "24h").upcase %>)</p>
+            </div>
+            <%= link_to "Filter DC", analytics_explorer_path(range: @window || "24h", datacenter: "true"), data: { turbo_frame: "_top" }, class: "link link-hover text-xs text-primary font-medium shrink-0" %>
+          </div>
+
+          <% if !geo_has_network %>
+            <div class="py-10 px-5 text-center border-t border-base-200 space-y-2">
+              <div class="text-sm font-medium text-base-content/75">ASN classification unavailable</div>
+              <p class="text-xs text-base-content/60 max-w-xs mx-auto">Enable MaxMind GeoLite2-ASN in Settings to separate cloud/VPS traffic from residential ISPs.</p>
+              <%= link_to "Configure GeoIP", settings_path, data: { turbo_frame: "_top" }, class: "btn btn-xs btn-primary mt-1" %>
+            </div>
+          <% else %>
+            <div class="px-5 pb-5 pt-4 border-t border-base-200 flex flex-col sm:flex-row lg:flex-col xl:flex-row items-center gap-5">
+              <div class="shrink-0"
+                   data-controller="chart"
+                   data-chart-mode-value="donut"
+                   data-chart-label-value="Network"
+                   data-chart-height-value="156"
+                   data-chart-series-value="<%= dc_network_series.to_json %>"></div>
+
+              <div class="w-full space-y-3 text-xs">
+                <div class="p-3 rounded-lg bg-base-200/55 border border-base-200 space-y-1">
+                  <div class="flex items-center justify-between">
+                    <span class="flex items-center gap-1.5 font-semibold text-base-content">
+                      <span class="w-2.5 h-2.5 rounded-full bg-warning inline-block" aria-hidden="true"></span>
+                      Datacenter / Cloud
+                    </span>
+                    <span class="font-mono font-semibold tabular-nums"><%= dc_share_pct %>%</span>
+                  </div>
+                  <div class="flex items-center justify-between text-base-content/65 font-mono tabular-nums">
+                    <span><%= number_with_delimiter(dc_total_reqs) %> requests</span>
+                    <span class="text-error"><%= number_with_delimiter(dc_blocked_reqs) %> blocked</span>
+                  </div>
+                </div>
+
+                <div class="p-3 rounded-lg bg-base-200/55 border border-base-200 space-y-1">
+                  <div class="flex items-center justify-between">
+                    <span class="flex items-center gap-1.5 font-semibold text-base-content">
+                      <span class="w-2.5 h-2.5 rounded-full bg-primary inline-block" aria-hidden="true"></span>
+                      Residential / ISP
+                    </span>
+                    <span class="font-mono font-semibold tabular-nums"><%= res_share_pct %>%</span>
+                  </div>
+                  <div class="flex items-center justify-between text-base-content/65 font-mono tabular-nums">
+                    <span><%= number_with_delimiter(res_total_reqs) %> requests</span>
+                    <span class="text-error"><%= number_with_delimiter(res_blocked_reqs) %> blocked</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          <% end %>
         </div>
       </div>
 
