@@ -415,3 +415,30 @@ type UpdateAlertChannelRequest struct {
 	CooldownSec  *int    `json:"cooldown_sec,omitempty"`
 	NotifyDryRun *bool   `json:"notify_dry_run,omitempty"`
 }
+
+// --- Personal Access Tokens (PAT) DTOs (Admin API) ---
+
+// APITokenItem represents a stored API token without exposing token_hash.
+type APITokenItem struct {
+	ID          string     `json:"id"`
+	TenantID    string     `json:"tenant_id"`
+	Name        string     `json:"name"`
+	TokenPrefix string     `json:"token_prefix"`
+	Scopes      []string   `json:"scopes"`
+	ExpiresAt   *time.Time `json:"expires_at"`
+	LastUsedAt  *time.Time `json:"last_used_at"`
+	RevokedAt   *time.Time `json:"revoked_at"`
+	CreatedAt   time.Time  `json:"created_at"`
+}
+
+type CreateAPITokenRequest struct {
+	Name          string   `json:"name"`
+	Scopes        []string `json:"scopes"`
+	ExpiresInDays *int     `json:"expires_in_days,omitempty"`
+}
+
+// CreateAPITokenResponse returns the raw secret token exactly once upon creation.
+type CreateAPITokenResponse struct {
+	Token string `json:"token"`
+	APITokenItem
+}

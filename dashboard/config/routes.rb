@@ -25,4 +25,12 @@ Rails.application.routes.draw do
   get "settings", to: "settings#index", as: :settings
   patch "settings/geoip", to: "settings#update_geoip", as: :settings_geoip
   post "settings/geoip/sync", to: "settings#sync_geoip", as: :settings_geoip_sync
+
+  get "api_access", to: "api_access#index", as: :api_access
+  post "api_access/tokens", to: "api_access#create_token", as: :api_access_tokens
+  delete "api_access/tokens/:id", to: "api_access#revoke_token", as: :api_access_token
+  get "api_access/docs", to: "api_access#docs", as: :api_access_docs
+  get "api_access/openapi.json", to: "api_access#openapi_json", as: :api_access_openapi_json
+  get "api_access/exports/:dataset", to: "api_access#export", as: :api_access_export, constraints: { dataset: /[a-z_]+\.(csv|zip)/ }
+  get "exports", to: "api_access#exports", as: :exports
 end

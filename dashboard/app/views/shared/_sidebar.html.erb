@@ -149,6 +149,34 @@
         </li>
 
         <li>
+          <%= link_to api_access_path,
+                class: (controller_name == "api_access" && action_name != "exports" ? "bg-primary/10 text-primary font-semibold justify-between" : "text-base-content/80 hover:text-base-content hover:bg-base-200/80 font-medium justify-between"),
+                aria: { current: (controller_name == "api_access" && action_name != "exports" ? "page" : nil) } do %>
+            <span class="flex items-center gap-2.5">
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" class="w-4 h-4 shrink-0" aria-hidden="true">
+                <circle cx="15.5" cy="8.5" r="4.5" />
+                <circle cx="16.5" cy="7.5" r="0.9" fill="currentColor" stroke="none" />
+                <path stroke-linecap="round" stroke-linejoin="round" d="M12.3 11.7L4.5 19.5M6 18l2 2M8.5 15.5l1.75 1.75" />
+              </svg>
+              <span>API Access</span>
+            </span>
+          <% end %>
+        </li>
+
+        <li>
+          <%= link_to exports_path,
+                class: (controller_name == "api_access" && action_name == "exports" ? "bg-primary/10 text-primary font-semibold justify-between" : "text-base-content/80 hover:text-base-content hover:bg-base-200/80 font-medium justify-between"),
+                aria: { current: (controller_name == "api_access" && action_name == "exports" ? "page" : nil) } do %>
+            <span class="flex items-center gap-2.5">
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" class="w-4 h-4 shrink-0" aria-hidden="true">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2" />
+              </svg>
+              <span>Exports</span>
+            </span>
+          <% end %>
+        </li>
+
+        <li>
           <%= link_to settings_path,
                 class: (controller_name == "settings" ? "bg-primary/10 text-primary font-semibold justify-between" : "text-base-content/80 hover:text-base-content hover:bg-base-200/80 font-medium justify-between"),
                 aria: { current: (controller_name == "settings" ? "page" : nil) } do %>

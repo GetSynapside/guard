@@ -1,0 +1,2607 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Synapside Guard API",
+    "version": "1.0.0",
+    "description": "HTTP API for the Synapside Guard self-hosted edge security control plane.\n\n## Authentication\n\nProtected endpoints accept HTTP Bearer authentication (`Authorization: Bearer <token>`):\n\n- **Personal Access Tokens (PATs)** — prefixed with `tg_pat_`, scoped for programmatic Admin API access, analytics, and ML dataset exports.\n- **Edge Agent Keys** — prefixed with `tg_live_`, used exclusively by edge plugins/agents on `POST /v1/events` and `GET /v1/decisions`.\n- **Master Admin Key** — dashboard BFF / operator key granting full `admin`, `read`, and `write` access.\n\n## Scopes\n\n- `read`: Read-only access to overview, events, analytics, decisions, rules, allowlist, agents, alerts, GeoIP settings, bulk CSV/ZIP exports, OpenAPI JSON, and HTML API docs.\n- `write`: Mutating access to create/update/delete decisions, rules, allowlist entries, agents, alert channels, GeoIP settings, and data purge (also satisfies `read`).\n- `admin`: Master-level access required for Personal Access Token lifecycle management (`/v1/admin/tokens`).\n\n## Rate Limits\n\n- **PAT (standard endpoints):** 120 requests/min\n- **PAT (bulk export endpoints):** 15 requests/min\n- **Master Admin BFF (standard endpoints):** 600 requests/min\n- **Master Admin BFF (bulk export endpoints):** 120 requests/min\n- **Edge Agents (`POST /v1/events`):** Per-agent `max_events_per_min` limit\n\nExceeded limits return `429 Too Many Requests` with `Retry-After: 5`."
+  },
+  "servers": [
+    {
+      "url": "http://127.0.0.1:8090",
+      "description": "Local / Self-hosted Control Plane"
+    }
+  ],
+  "tags": [
+    {
+      "name": "Health",
+      "description": "Liveness and readiness probes for the control plane."
+    },
+    {
+      "name": "Edge Agent",
+      "description": "Edge plugin event ingestion and incremental decision/policy sync."
+    },
+    {
+      "name": "Overview & Events",
+      "description": "Dashboard overview statistics and recent traffic event inspection."
+    },
+    {
+      "name": "Analytics",
+      "description": "Deep traffic analytics, attack attribution, explorer queries, IP dossiers, and data purge."
+    },
+    {
+      "name": "Decisions",
+      "description": "Manage active and historical IP, CIDR, and domain ban decisions."
+    },
+    {
+      "name": "Rules",
+      "description": "Configure built-in and custom detection rules and route policies."
+    },
+    {
+      "name": "Allowlist",
+      "description": "Manage protected IP, CIDR, and domain allowlist entries."
+    },
+    {
+      "name": "Agents",
+      "description": "List and provision edge agents and API keys."
+    },
+    {
+      "name": "Alerts",
+      "description": "Configure and test outbound webhook, Discord, Telegram, and Slack alert channels."
+    },
+    {
+      "name": "Settings",
+      "description": "Manage runtime GeoIP/ASN settings and trigger GeoLite2 database sync."
+    },
+    {
+      "name": "API Tokens",
+      "description": "Create, list, and revoke Personal Access Tokens (PATs)."
+    },
+    {
+      "name": "ML Exports",
+      "description": "Bulk streaming CSV and ZIP dataset exports for analytics and ML pipelines."
+    },
+    {
+      "name": "Documentation",
+      "description": "Machine-readable OpenAPI specification and self-contained HTML reference."
+    }
+  ],
+  "paths": {
+    "/healthz": {
+      "get": {
+        "tags": ["Health"],
+        "operationId": "getHealthz",
+        "summary": "Liveness probe",
+        "description": "Public endpoint indicating the HTTP server process is running.",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Service is alive.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["status"],
+                  "properties": {
+                    "status": { "type": "string", "example": "ok" }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/readyz": {
+      "get": {
+        "tags": ["Health"],
+        "operationId": "getReadyz",
+        "summary": "Readiness probe",
+        "description": "Public endpoint checking database connectivity with a 2-second timeout.",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Service and database are ready.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["status"],
+                  "properties": {
+                    "status": { "type": "string", "example": "ready" }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Database is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/events": {
+      "post": {
+        "tags": ["Edge Agent"],
+        "operationId": "ingestEvents",
+        "summary": "Ingest aggregated traffic event batch",
+        "description": "Edge Agent endpoint accepting an aggregated `EventBatch` JSON payload (optionally `Content-Encoding: gzip`). Requires an Edge Agent bearer key (`tg_live_...`).",
+        "x-required-scope": "agent",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "name": "Content-Encoding",
+            "in": "header",
+            "required": false,
+            "description": "Set to `gzip` when sending a gzip-compressed JSON body.",
+            "schema": { "type": "string", "enum": ["gzip"] }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/EventBatch" }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Batch accepted for asynchronous ingestion.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["accepted"],
+                  "properties": {
+                    "accepted": { "type": "boolean", "example": true }
+                  }
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "413": {
+            "description": "Decompressed payload exceeds the maximum allowed size.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            }
+          },
+          "429": { "$ref": "#/components/responses/TooManyRequests" }
+        }
+      }
+    },
+    "/v1/decisions": {
+      "get": {
+        "tags": ["Edge Agent"],
+        "operationId": "syncDecisions",
+        "summary": "Sync incremental decisions, allowlist, and policies",
+        "description": "Edge Agent polling endpoint returning incremental decision changes since `since`, plus allowlist entries and route policies when their hash changes. Requires an Edge Agent bearer key (`tg_live_...`).",
+        "x-required-scope": "agent",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "name": "since",
+            "in": "query",
+            "required": false,
+            "description": "Last seen revision cursor.",
+            "schema": { "type": "integer", "format": "int64", "default": 0 }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Maximum decision changes to return (1-5000, default 1000).",
+            "schema": { "type": "integer", "minimum": 1, "maximum": 5000, "default": 1000 }
+          },
+          {
+            "name": "allowlist_hash",
+            "in": "query",
+            "required": false,
+            "description": "Last synced allowlist hash; omit or mismatch to receive full allowlist.",
+            "schema": { "type": "string" }
+          },
+          {
+            "name": "policies_hash",
+            "in": "query",
+            "required": false,
+            "description": "Last synced route policies hash; omit or mismatch to receive full policies.",
+            "schema": { "type": "string" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Decision delta and optional allowlist/policy snapshot.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/DecisionsResponse" }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    },
+    "/v1/admin/overview": {
+      "get": {
+        "tags": ["Overview & Events"],
+        "operationId": "getAdminOverview",
+        "summary": "Get overview metrics and timeseries",
+        "description": "Returns aggregate traffic KPIs, timeseries buckets, top blocked IPs/countries/paths, and recent decisions. Required scope: `read`.",
+        "x-required-scope": "read",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "name": "window",
+            "in": "query",
+            "required": false,
+            "description": "Optional lookback window selector (e.g., `15m`, `1h`, `6h`, `24h`, `7d`, `30d`).",
+            "schema": { "type": "string" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Overview statistics.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/OverviewStats" }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    },
+    "/v1/admin/events": {
+      "get": {
+        "tags": ["Overview & Events"],
+        "operationId": "listAdminEvents",
+        "summary": "List recent traffic events",
+        "description": "Returns recent aggregated traffic event rows enriched with GeoIP/ASN metadata. Required scope: `read`.",
+        "x-required-scope": "read",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "name": "ip",
+            "in": "query",
+            "required": false,
+            "description": "Filter by client IP address.",
+            "schema": { "type": "string" }
+          },
+          {
+            "name": "host",
+            "in": "query",
+            "required": false,
+            "description": "Filter by request host.",
+            "schema": { "type": "string" }
+          },
+          {
+            "name": "blocked",
+            "in": "query",
+            "required": false,
+            "description": "Set to `true` or `1` to return only blocked events.",
+            "schema": { "type": "string", "enum": ["true", "false", "1", "0"] }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Maximum number of event rows to return.",
+            "schema": { "type": "integer", "minimum": 1, "maximum": 500 }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "List of recent traffic events.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["events"],
+                  "properties": {
+                    "events": {
+                      "type": "array",
+                      "items": { "$ref": "#/components/schemas/TrafficEventRow" }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    },
+    "/v1/admin/analytics/summary": {
+      "get": {
+        "tags": ["Analytics"],
+        "operationId": "getAnalyticsSummary",
+        "summary": "Get traffic analytics summary",
+        "description": "Computes traffic summary metrics, timeseries, host/path/method/status breakdowns, UTC heatmap, and facets. Required scope: `read`.",
+        "x-required-scope": "read",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/AnalyticsRange" },
+          { "$ref": "#/components/parameters/AnalyticsFrom" },
+          { "$ref": "#/components/parameters/AnalyticsTo" },
+          { "$ref": "#/components/parameters/AnalyticsBucketSec" },
+          { "$ref": "#/components/parameters/AnalyticsHosts" },
+          { "$ref": "#/components/parameters/AnalyticsPath" },
+          { "$ref": "#/components/parameters/AnalyticsPathMode" },
+          { "$ref": "#/components/parameters/AnalyticsIP" },
+          { "$ref": "#/components/parameters/AnalyticsMethods" },
+          { "$ref": "#/components/parameters/AnalyticsStatusCodes" },
+          { "$ref": "#/components/parameters/AnalyticsStatusClass" },
+          { "$ref": "#/components/parameters/AnalyticsBlocked" },
+          { "$ref": "#/components/parameters/AnalyticsRules" },
+          { "$ref": "#/components/parameters/AnalyticsUA" },
+          { "$ref": "#/components/parameters/AnalyticsUACategory" },
+          { "$ref": "#/components/parameters/AnalyticsCountries" },
+          { "$ref": "#/components/parameters/AnalyticsASN" },
+          { "$ref": "#/components/parameters/AnalyticsDatacenter" },
+          { "$ref": "#/components/parameters/AnalyticsMinLatencyMs" }
+        ],
+        "responses": {
+          "200": {
+            "description": "Analytics summary response.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/AnalyticsSummaryResponse" }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "500": { "$ref": "#/components/responses/InternalError" },
+          "501": { "$ref": "#/components/responses/NotImplemented" }
+        }
+      }
+    },
+    "/v1/admin/analytics/attacks": {
+      "get": {
+        "tags": ["Analytics"],
+        "operationId": "getAnalyticsAttacks",
+        "summary": "Get attack attribution analytics",
+        "description": "Returns blocked traffic breakdowns by reason, offending IP, subnet, ASN, country, targeted endpoint, and user-agent category. Required scope: `read`.",
+        "x-required-scope": "read",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/AnalyticsRange" },
+          { "$ref": "#/components/parameters/AnalyticsFrom" },
+          { "$ref": "#/components/parameters/AnalyticsTo" },
+          { "$ref": "#/components/parameters/AnalyticsBucketSec" },
+          { "$ref": "#/components/parameters/AnalyticsHosts" },
+          { "$ref": "#/components/parameters/AnalyticsPath" },
+          { "$ref": "#/components/parameters/AnalyticsPathMode" },
+          { "$ref": "#/components/parameters/AnalyticsIP" },
+          { "$ref": "#/components/parameters/AnalyticsMethods" },
+          { "$ref": "#/components/parameters/AnalyticsStatusCodes" },
+          { "$ref": "#/components/parameters/AnalyticsStatusClass" },
+          { "$ref": "#/components/parameters/AnalyticsBlocked" },
+          { "$ref": "#/components/parameters/AnalyticsRules" },
+          { "$ref": "#/components/parameters/AnalyticsUA" },
+          { "$ref": "#/components/parameters/AnalyticsUACategory" },
+          { "$ref": "#/components/parameters/AnalyticsCountries" },
+          { "$ref": "#/components/parameters/AnalyticsASN" },
+          { "$ref": "#/components/parameters/AnalyticsDatacenter" },
+          { "$ref": "#/components/parameters/AnalyticsMinLatencyMs" }
+        ],
+        "responses": {
+          "200": {
+            "description": "Attack analytics response.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/AnalyticsAttacksResponse" }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "500": { "$ref": "#/components/responses/InternalError" },
+          "501": { "$ref": "#/components/responses/NotImplemented" }
+        }
+      }
+    },
+    "/v1/admin/analytics/explorer": {
+      "get": {
+        "tags": ["Analytics"],
+        "operationId": "queryAnalyticsExplorer",
+        "summary": "Query paginated traffic explorer",
+        "description": "Queries filtered, sorted, and paginated aggregated traffic events along with available filter facets. Required scope: `read`.",
+        "x-required-scope": "read",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/AnalyticsRange" },
+          { "$ref": "#/components/parameters/AnalyticsFrom" },
+          { "$ref": "#/components/parameters/AnalyticsTo" },
+          { "$ref": "#/components/parameters/AnalyticsHosts" },
+          { "$ref": "#/components/parameters/AnalyticsPath" },
+          { "$ref": "#/components/parameters/AnalyticsPathMode" },
+          { "$ref": "#/components/parameters/AnalyticsIP" },
+          { "$ref": "#/components/parameters/AnalyticsMethods" },
+          { "$ref": "#/components/parameters/AnalyticsStatusCodes" },
+          { "$ref": "#/components/parameters/AnalyticsStatusClass" },
+          { "$ref": "#/components/parameters/AnalyticsBlocked" },
+          { "$ref": "#/components/parameters/AnalyticsRules" },
+          { "$ref": "#/components/parameters/AnalyticsUA" },
+          { "$ref": "#/components/parameters/AnalyticsUACategory" },
+          { "$ref": "#/components/parameters/AnalyticsCountries" },
+          { "$ref": "#/components/parameters/AnalyticsASN" },
+          { "$ref": "#/components/parameters/AnalyticsDatacenter" },
+          { "$ref": "#/components/parameters/AnalyticsMinLatencyMs" },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "description": "Sort key for explorer results.",
+            "schema": { "type": "string" }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Page size (1-500, default 50).",
+            "schema": { "type": "integer", "minimum": 1, "maximum": 500, "default": 50 }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "description": "Pagination offset.",
+            "schema": { "type": "integer", "minimum": 0, "default": 0 }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Paginated explorer results.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/AnalyticsExplorerResponse" }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "500": { "$ref": "#/components/responses/InternalError" },
+          "501": { "$ref": "#/components/responses/NotImplemented" }
+        }
+      }
+    },
+    "/v1/admin/analytics/ip/{ip}": {
+      "get": {
+        "tags": ["Analytics"],
+        "operationId": "getIPDossier",
+        "summary": "Get IP dossier",
+        "description": "Returns traffic history, GeoIP/ASN metadata, top hosts/paths/user-agents/status codes, and decisions for a single IP address. Required scope: `read`.",
+        "x-required-scope": "read",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "name": "ip",
+            "in": "path",
+            "required": true,
+            "description": "Client IPv4 or IPv6 address.",
+            "schema": { "type": "string" }
+          },
+          { "$ref": "#/components/parameters/AnalyticsRange" },
+          { "$ref": "#/components/parameters/AnalyticsFrom" },
+          { "$ref": "#/components/parameters/AnalyticsTo" }
+        ],
+        "responses": {
+          "200": {
+            "description": "IP dossier.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/IPDossierResponse" }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "501": { "$ref": "#/components/responses/NotImplemented" }
+        }
+      }
+    },
+    "/v1/admin/analytics/export": {
+      "get": {
+        "tags": ["Analytics"],
+        "operationId": "exportAnalyticsEvents",
+        "summary": "Export filtered analytics events (up to 500 rows)",
+        "description": "Exports up to 500 filtered explorer events as CSV (default) or JSON (`format=json`). For bulk streaming exports up to 500,000 rows, use the `/v1/admin/exports/*` endpoints. Required scope: `read`.",
+        "x-required-scope": "read",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "name": "format",
+            "in": "query",
+            "required": false,
+            "description": "Export format: `csv` (default) or `json`.",
+            "schema": { "type": "string", "enum": ["csv", "json"], "default": "csv" }
+          },
+          { "$ref": "#/components/parameters/AnalyticsRange" },
+          { "$ref": "#/components/parameters/AnalyticsFrom" },
+          { "$ref": "#/components/parameters/AnalyticsTo" },
+          { "$ref": "#/components/parameters/AnalyticsHosts" },
+          { "$ref": "#/components/parameters/AnalyticsPath" },
+          { "$ref": "#/components/parameters/AnalyticsPathMode" },
+          { "$ref": "#/components/parameters/AnalyticsIP" },
+          { "$ref": "#/components/parameters/AnalyticsMethods" },
+          { "$ref": "#/components/parameters/AnalyticsStatusCodes" },
+          { "$ref": "#/components/parameters/AnalyticsStatusClass" },
+          { "$ref": "#/components/parameters/AnalyticsBlocked" },
+          { "$ref": "#/components/parameters/AnalyticsRules" },
+          { "$ref": "#/components/parameters/AnalyticsUA" },
+          { "$ref": "#/components/parameters/AnalyticsUACategory" },
+          { "$ref": "#/components/parameters/AnalyticsCountries" },
+          { "$ref": "#/components/parameters/AnalyticsASN" },
+          { "$ref": "#/components/parameters/AnalyticsDatacenter" },
+          { "$ref": "#/components/parameters/AnalyticsMinLatencyMs" },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "description": "Sort key for exported rows.",
+            "schema": { "type": "string" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Exported CSV or JSON attachment.",
+            "content": {
+              "text/csv": {
+                "schema": { "type": "string" }
+              },
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": { "$ref": "#/components/schemas/TrafficEventRow" }
+                }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "500": { "$ref": "#/components/responses/InternalError" },
+          "501": { "$ref": "#/components/responses/NotImplemented" }
+        }
+      }
+    },
+    "/v1/admin/data/purge": {
+      "post": {
+        "tags": ["Analytics"],
+        "operationId": "purgeAdminData",
+        "summary": "Purge traffic events and/or decisions",
+        "description": "Deletes (or dry-run counts) matching traffic events and/or decisions. Required scope: `write`.",
+        "x-required-scope": "write",
+        "security": [{ "bearerAuth": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/DataPurgeRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Matched and deleted row counts.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/DataPurgeResponse" }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "501": { "$ref": "#/components/responses/NotImplemented" }
+        }
+      }
+    },
+    "/v1/admin/decisions": {
+      "get": {
+        "tags": ["Decisions"],
+        "operationId": "listAdminDecisions",
+        "summary": "List decisions",
+        "description": "Lists ban/unban decisions enriched with GeoIP/ASN metadata. Required scope: `read`.",
+        "x-required-scope": "read",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Maximum number of decisions to return.",
+            "schema": { "type": "integer", "minimum": 1, "maximum": 1000 }
+          },
+          {
+            "name": "action",
+            "in": "query",
+            "required": false,
+            "description": "Filter by action (e.g., `ban`, `unban`).",
+            "schema": { "type": "string" }
+          },
+          {
+            "name": "scope",
+            "in": "query",
+            "required": false,
+            "description": "Filter by scope (e.g., `tenant`, `global`).",
+            "schema": { "type": "string" }
+          },
+          {
+            "name": "dry_run",
+            "in": "query",
+            "required": false,
+            "description": "Filter shadow/dry-run decisions (`true` or `false`).",
+            "schema": { "type": "boolean" }
+          },
+          {
+            "name": "active_only",
+            "in": "query",
+            "required": false,
+            "description": "When `true`, only include active non-expired bans.",
+            "schema": { "type": "boolean" }
+          },
+          {
+            "name": "target_type",
+            "in": "query",
+            "required": false,
+            "description": "Filter by target type (`ip`, `cidr`, `domain`).",
+            "schema": { "type": "string", "enum": ["ip", "cidr", "domain"] }
+          },
+          {
+            "name": "reason",
+            "in": "query",
+            "required": false,
+            "description": "Filter by decision reason.",
+            "schema": { "type": "string" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "List of decisions.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["decisions"],
+                  "properties": {
+                    "decisions": {
+                      "type": "array",
+                      "items": { "$ref": "#/components/schemas/DecisionItem" }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      },
+      "post": {
+        "tags": ["Decisions"],
+        "operationId": "createAdminDecision",
+        "summary": "Create or upsert a ban decision",
+        "description": "Creates a manual ban decision for an IP, CIDR, or domain target unless protected by the allowlist. Required scope: `write`.",
+        "x-required-scope": "write",
+        "security": [{ "bearerAuth": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/CreateDecisionRequest" }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Decision created.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/DecisionItem" }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "409": {
+            "description": "Target is protected by the allowlist.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            }
+          },
+          "429": { "$ref": "#/components/responses/TooManyRequests" }
+        }
+      }
+    },
+    "/v1/admin/decisions/{id}": {
+      "delete": {
+        "tags": ["Decisions"],
+        "operationId": "deleteAdminDecision",
+        "summary": "Unban / delete a decision",
+        "description": "Removes an active ban decision by numeric ID. Required scope: `write`.",
+        "x-required-scope": "write",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Numeric decision ID.",
+            "schema": { "type": "integer", "format": "int64", "minimum": 1 }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Decision unbanned.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["unbanned"],
+                  "properties": {
+                    "unbanned": { "type": "boolean", "example": true }
+                  }
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    },
+    "/v1/admin/rules": {
+      "get": {
+        "tags": ["Rules"],
+        "operationId": "listAdminRules",
+        "summary": "List detection rules",
+        "description": "Lists all built-in and custom detection rules for the tenant. Required scope: `read`.",
+        "x-required-scope": "read",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "200": {
+            "description": "List of rules.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["rules"],
+                  "properties": {
+                    "rules": {
+                      "type": "array",
+                      "items": { "$ref": "#/components/schemas/RuleItem" }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      },
+      "post": {
+        "tags": ["Rules"],
+        "operationId": "createAdminRule",
+        "summary": "Create a custom detection rule",
+        "description": "Creates a custom detection rule and invalidates in-memory analyzer and route-policy caches. Required scope: `write`.",
+        "x-required-scope": "write",
+        "security": [{ "bearerAuth": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/CreateRuleRequest" }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Rule created.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/RuleItem" }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" }
+        }
+      }
+    },
+    "/v1/admin/rules/{id}": {
+      "patch": {
+        "tags": ["Rules"],
+        "operationId": "updateAdminRule",
+        "summary": "Update a detection rule",
+        "description": "Updates thresholds, mode, dry-run flag, or route config of an existing rule. Required scope: `write`.",
+        "x-required-scope": "write",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Rule UUID.",
+            "schema": { "type": "string", "format": "uuid" }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/UpdateRuleRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Rule updated.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/RuleItem" }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" }
+        }
+      },
+      "delete": {
+        "tags": ["Rules"],
+        "operationId": "deleteAdminRule",
+        "summary": "Delete a custom detection rule",
+        "description": "Deletes a custom rule (built-in rules cannot be deleted). Required scope: `write`.",
+        "x-required-scope": "write",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Rule UUID.",
+            "schema": { "type": "string", "format": "uuid" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Rule deleted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["deleted"],
+                  "properties": {
+                    "deleted": { "type": "boolean", "example": true }
+                  }
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    },
+    "/v1/admin/allowlist": {
+      "get": {
+        "tags": ["Allowlist"],
+        "operationId": "listAdminAllowlist",
+        "summary": "List allowlist entries",
+        "description": "Lists system and tenant allowlist entries. Required scope: `read`.",
+        "x-required-scope": "read",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "200": {
+            "description": "Allowlist entries.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["allowlist"],
+                  "properties": {
+                    "allowlist": {
+                      "type": "array",
+                      "items": { "$ref": "#/components/schemas/AllowlistItem" }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      },
+      "post": {
+        "tags": ["Allowlist"],
+        "operationId": "createAdminAllowlist",
+        "summary": "Add an allowlist entry",
+        "description": "Adds an IP, CIDR, or domain target to the tenant allowlist and invalidates the allowlist sync cache. Required scope: `write`.",
+        "x-required-scope": "write",
+        "security": [{ "bearerAuth": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/CreateAllowlistRequest" }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Allowlist entry created.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/AllowlistItem" }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    },
+    "/v1/admin/allowlist/{id}": {
+      "delete": {
+        "tags": ["Allowlist"],
+        "operationId": "deleteAdminAllowlist",
+        "summary": "Delete an allowlist entry",
+        "description": "Deletes a tenant allowlist entry by numeric ID (system-protected entries cannot be deleted). Required scope: `write`.",
+        "x-required-scope": "write",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Numeric allowlist entry ID.",
+            "schema": { "type": "integer", "format": "int64", "minimum": 1 }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Allowlist entry deleted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["deleted"],
+                  "properties": {
+                    "deleted": { "type": "boolean", "example": true }
+                  }
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    },
+    "/v1/admin/agents": {
+      "get": {
+        "tags": ["Agents"],
+        "operationId": "listAdminAgents",
+        "summary": "List edge agents",
+        "description": "Lists registered edge agents for the tenant (API key hashes are never returned). Required scope: `read`.",
+        "x-required-scope": "read",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "200": {
+            "description": "List of agents.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["agents"],
+                  "properties": {
+                    "agents": {
+                      "type": "array",
+                      "items": { "$ref": "#/components/schemas/AgentItem" }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      },
+      "post": {
+        "tags": ["Agents"],
+        "operationId": "createAdminAgent",
+        "summary": "Create an edge agent",
+        "description": "Registers a new edge agent and returns its `tg_live_...` API key once upon creation. Required scope: `write`.",
+        "x-required-scope": "write",
+        "security": [{ "bearerAuth": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/CreateAgentRequest" }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Agent created with one-time raw API key.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/CreateAgentResponse" }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    },
+    "/v1/admin/alerts": {
+      "get": {
+        "tags": ["Alerts"],
+        "operationId": "listAdminAlerts",
+        "summary": "List alert channels",
+        "description": "Lists configured tenant alert channels with masked targets (secrets are never returned). Required scope: `read`.",
+        "x-required-scope": "read",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "200": {
+            "description": "List of alert channels.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["alerts"],
+                  "properties": {
+                    "alerts": {
+                      "type": "array",
+                      "items": { "$ref": "#/components/schemas/AlertChannelItem" }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      },
+      "post": {
+        "tags": ["Alerts"],
+        "operationId": "createAdminAlert",
+        "summary": "Create an alert channel",
+        "description": "Creates a Discord, Telegram, Slack, or generic webhook alert channel. Required scope: `write`.",
+        "x-required-scope": "write",
+        "security": [{ "bearerAuth": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/CreateAlertChannelRequest" }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Alert channel created.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/AlertChannelItem" }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "503": { "$ref": "#/components/responses/ServiceUnavailable" }
+        }
+      }
+    },
+    "/v1/admin/alerts/{id}": {
+      "patch": {
+        "tags": ["Alerts"],
+        "operationId": "updateAdminAlert",
+        "summary": "Update an alert channel",
+        "description": "Updates name, enabled state, cooldown, or dry-run notification setting for an alert channel. Required scope: `write`.",
+        "x-required-scope": "write",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Alert channel UUID.",
+            "schema": { "type": "string", "format": "uuid" }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/UpdateAlertChannelRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Alert channel updated.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/AlertChannelItem" }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "503": { "$ref": "#/components/responses/ServiceUnavailable" }
+        }
+      },
+      "delete": {
+        "tags": ["Alerts"],
+        "operationId": "deleteAdminAlert",
+        "summary": "Delete an alert channel",
+        "description": "Deletes an alert channel by UUID. Required scope: `write`.",
+        "x-required-scope": "write",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Alert channel UUID.",
+            "schema": { "type": "string", "format": "uuid" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Alert channel deleted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["deleted"],
+                  "properties": {
+                    "deleted": { "type": "boolean", "example": true }
+                  }
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "500": { "$ref": "#/components/responses/InternalError" },
+          "503": { "$ref": "#/components/responses/ServiceUnavailable" }
+        }
+      }
+    },
+    "/v1/admin/alerts/{id}/test": {
+      "post": {
+        "tags": ["Alerts"],
+        "operationId": "testAdminAlert",
+        "summary": "Send a test alert notification",
+        "description": "Dispatches a synthetic test message through the specified alert channel. Required scope: `write`.",
+        "x-required-scope": "write",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Alert channel UUID.",
+            "schema": { "type": "string", "format": "uuid" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Test notification delivered.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["sent"],
+                  "properties": {
+                    "sent": { "type": "boolean", "example": true }
+                  }
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "500": { "$ref": "#/components/responses/InternalError" },
+          "502": {
+            "description": "Upstream alert channel delivery failed.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            }
+          },
+          "503": { "$ref": "#/components/responses/ServiceUnavailable" }
+        }
+      }
+    },
+    "/v1/admin/settings/geoip": {
+      "get": {
+        "tags": ["Settings"],
+        "operationId": "getGeoIPSettings",
+        "summary": "Get GeoIP/ASN settings",
+        "description": "Returns runtime GeoIP/ASN configuration, masked license key status, and loaded MaxMind database status. Required scope: `read`.",
+        "x-required-scope": "read",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "200": {
+            "description": "GeoIP settings.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/GeoIPSettingsResponse" }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      },
+      "patch": {
+        "tags": ["Settings"],
+        "operationId": "updateGeoIPSettings",
+        "summary": "Update GeoIP/ASN settings",
+        "description": "Updates runtime GeoIP/ASN settings and applies changes immediately in memory without restart. Required scope: `write`.",
+        "x-required-scope": "write",
+        "security": [{ "bearerAuth": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/UpdateGeoIPSettingsRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated GeoIP settings.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/GeoIPSettingsResponse" }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "503": { "$ref": "#/components/responses/ServiceUnavailable" }
+        }
+      }
+    },
+    "/v1/admin/settings/geoip/sync": {
+      "post": {
+        "tags": ["Settings"],
+        "operationId": "syncGeoIPDatabases",
+        "summary": "Download and reload GeoLite2 databases",
+        "description": "Downloads the latest MaxMind GeoLite2 Country and ASN databases using the configured license key and hot-reloads them. Required scope: `write`.",
+        "x-required-scope": "write",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "200": {
+            "description": "GeoLite2 databases synced and reloaded.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/GeoIPSettingsResponse" }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "500": { "$ref": "#/components/responses/InternalError" },
+          "502": {
+            "description": "GeoLite2 download or reload failed.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            }
+          },
+          "503": { "$ref": "#/components/responses/ServiceUnavailable" }
+        }
+      }
+    },
+    "/v1/admin/tokens": {
+      "get": {
+        "tags": ["API Tokens"],
+        "operationId": "listAPITokens",
+        "summary": "List Personal Access Tokens",
+        "description": "Lists PAT metadata for the tenant (token hashes are never returned). Required scope: `admin`.",
+        "x-required-scope": "admin",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "200": {
+            "description": "List of API tokens.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["tokens"],
+                  "properties": {
+                    "tokens": {
+                      "type": "array",
+                      "items": { "$ref": "#/components/schemas/APITokenItem" }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      },
+      "post": {
+        "tags": ["API Tokens"],
+        "operationId": "createAPIToken",
+        "summary": "Create a Personal Access Token",
+        "description": "Creates a new `tg_pat_...` Personal Access Token with `read` and/or `write` scopes. The raw `token` secret is returned once and never stored in plaintext. Required scope: `admin`.",
+        "x-required-scope": "admin",
+        "security": [{ "bearerAuth": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/CreateAPITokenRequest" }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "API token created with one-time raw token.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/CreateAPITokenResponse" }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    },
+    "/v1/admin/tokens/{id}": {
+      "delete": {
+        "tags": ["API Tokens"],
+        "operationId": "revokeAPIToken",
+        "summary": "Revoke a Personal Access Token",
+        "description": "Immediately revokes a PAT by UUID and evicts it from the in-memory auth cache. Required scope: `admin`.",
+        "x-required-scope": "admin",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "API token UUID.",
+            "schema": { "type": "string", "format": "uuid" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Token revoked.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["revoked"],
+                  "properties": {
+                    "revoked": { "type": "boolean", "example": true }
+                  }
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    },
+    "/v1/admin/exports/traffic.csv": {
+      "get": {
+        "tags": ["ML Exports"],
+        "operationId": "exportTrafficCSV",
+        "summary": "Stream raw traffic events CSV",
+        "description": "Streams aggregated `traffic_events` joined with agent metadata as CSV (`traffic_events.csv`). Subject to export rate limits (15 req/min PAT, 120 req/min BFF). Required scope: `read`.",
+        "x-required-scope": "read",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/ExportRange" },
+          { "$ref": "#/components/parameters/ExportFrom" },
+          { "$ref": "#/components/parameters/ExportTo" },
+          { "$ref": "#/components/parameters/ExportHost" },
+          { "$ref": "#/components/parameters/ExportIP" },
+          { "$ref": "#/components/parameters/ExportBlocked" },
+          { "$ref": "#/components/parameters/ExportRule" },
+          { "$ref": "#/components/parameters/ExportLimit" }
+        ],
+        "responses": {
+          "200": { "$ref": "#/components/responses/CSVDownload" },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "501": { "$ref": "#/components/responses/NotImplemented" }
+        }
+      }
+    },
+    "/v1/admin/exports/traffic_ml.csv": {
+      "get": {
+        "tags": ["ML Exports"],
+        "operationId": "exportTrafficMLCSV",
+        "summary": "Stream enriched ML-ready traffic CSV",
+        "description": "Streams `traffic_events` joined with agents, latest matching decision labels, and allowlist status (`traffic_ml.csv`). Required scope: `read`.",
+        "x-required-scope": "read",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/ExportRange" },
+          { "$ref": "#/components/parameters/ExportFrom" },
+          { "$ref": "#/components/parameters/ExportTo" },
+          { "$ref": "#/components/parameters/ExportHost" },
+          { "$ref": "#/components/parameters/ExportIP" },
+          { "$ref": "#/components/parameters/ExportBlocked" },
+          { "$ref": "#/components/parameters/ExportRule" },
+          { "$ref": "#/components/parameters/ExportLimit" }
+        ],
+        "responses": {
+          "200": { "$ref": "#/components/responses/CSVDownload" },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "501": { "$ref": "#/components/responses/NotImplemented" }
+        }
+      }
+    },
+    "/v1/admin/exports/decisions.csv": {
+      "get": {
+        "tags": ["ML Exports"],
+        "operationId": "exportDecisionsCSV",
+        "summary": "Stream decisions CSV",
+        "description": "Streams tenant and global decisions as CSV (`decisions.csv`). Required scope: `read`.",
+        "x-required-scope": "read",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/ExportRange" },
+          { "$ref": "#/components/parameters/ExportFrom" },
+          { "$ref": "#/components/parameters/ExportTo" },
+          { "$ref": "#/components/parameters/ExportActiveOnly" },
+          { "$ref": "#/components/parameters/ExportDryRun" },
+          { "$ref": "#/components/parameters/ExportAction" },
+          { "$ref": "#/components/parameters/ExportLimit" }
+        ],
+        "responses": {
+          "200": { "$ref": "#/components/responses/CSVDownload" },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "501": { "$ref": "#/components/responses/NotImplemented" }
+        }
+      }
+    },
+    "/v1/admin/exports/rules.csv": {
+      "get": {
+        "tags": ["ML Exports"],
+        "operationId": "exportRulesCSV",
+        "summary": "Stream detection rules CSV",
+        "description": "Streams tenant detection rules including JSON rule configuration (`rules.csv`). Required scope: `read`.",
+        "x-required-scope": "read",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "200": { "$ref": "#/components/responses/CSVDownload" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "501": { "$ref": "#/components/responses/NotImplemented" }
+        }
+      }
+    },
+    "/v1/admin/exports/allowlist.csv": {
+      "get": {
+        "tags": ["ML Exports"],
+        "operationId": "exportAllowlistCSV",
+        "summary": "Stream allowlist CSV",
+        "description": "Streams system and tenant allowlist entries (`allowlist.csv`). Required scope: `read`.",
+        "x-required-scope": "read",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "200": { "$ref": "#/components/responses/CSVDownload" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "501": { "$ref": "#/components/responses/NotImplemented" }
+        }
+      }
+    },
+    "/v1/admin/exports/agents.csv": {
+      "get": {
+        "tags": ["ML Exports"],
+        "operationId": "exportAgentsCSV",
+        "summary": "Stream agents CSV",
+        "description": "Streams edge agent metadata without secret key hashes (`agents.csv`). Required scope: `read`.",
+        "x-required-scope": "read",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "200": { "$ref": "#/components/responses/CSVDownload" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "501": { "$ref": "#/components/responses/NotImplemented" }
+        }
+      }
+    },
+    "/v1/admin/exports/alerts.csv": {
+      "get": {
+        "tags": ["ML Exports"],
+        "operationId": "exportAlertsCSV",
+        "summary": "Stream alert channels CSV",
+        "description": "Streams alert channel metadata without webhook/bot secrets (`alert_channels.csv`). Required scope: `read`.",
+        "x-required-scope": "read",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "200": { "$ref": "#/components/responses/CSVDownload" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "501": { "$ref": "#/components/responses/NotImplemented" }
+        }
+      }
+    },
+    "/v1/admin/exports/bundle.zip": {
+      "get": {
+        "tags": ["ML Exports"],
+        "operationId": "exportBundleZIP",
+        "summary": "Stream full ML dataset bundle ZIP",
+        "description": "Streams a ZIP archive (`guard-ml-bundle.zip`) containing selected CSV datasets and a `metadata.json` manifest with row counts, schema version, and redacted columns. Required scope: `read`.",
+        "x-required-scope": "read",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/ExportRange" },
+          { "$ref": "#/components/parameters/ExportFrom" },
+          { "$ref": "#/components/parameters/ExportTo" },
+          { "$ref": "#/components/parameters/ExportLimit" },
+          {
+            "name": "include_ml",
+            "in": "query",
+            "required": false,
+            "description": "Include `traffic_ml.csv` in the default bundle (`true` by default).",
+            "schema": { "type": "boolean", "default": true }
+          },
+          {
+            "name": "tables",
+            "in": "query",
+            "required": false,
+            "description": "Optional comma-separated allow-list of tables (`traffic_events,traffic_ml,decisions,rules,allowlist,agents,alert_channels`).",
+            "schema": { "type": "string" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Streaming ZIP archive download.",
+            "content": {
+              "application/zip": {
+                "schema": { "type": "string", "format": "binary" }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "501": { "$ref": "#/components/responses/NotImplemented" }
+        }
+      }
+    },
+    "/v1/openapi.json": {
+      "get": {
+        "tags": ["Documentation"],
+        "operationId": "getOpenAPIJSON",
+        "summary": "Download OpenAPI 3.1.0 specification",
+        "description": "Returns the embedded OpenAPI 3.1.0 JSON specification. Required scope: `read`.",
+        "x-required-scope": "read",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "200": {
+            "description": "OpenAPI 3.1.0 JSON document.",
+            "content": {
+              "application/json": {
+                "schema": { "type": "object" }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" }
+        }
+      }
+    },
+    "/v1/docs": {
+      "get": {
+        "tags": ["Documentation"],
+        "operationId": "getOpenAPIDocs",
+        "summary": "View HTML API reference documentation",
+        "description": "Returns a self-contained, CSP-locked HTML API reference page rendered from the embedded OpenAPI specification. Required scope: `read`.",
+        "x-required-scope": "read",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "200": {
+            "description": "Self-contained HTML documentation page.",
+            "content": {
+              "text/html": {
+                "schema": { "type": "string" }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "Token",
+        "description": "Bearer authentication accepting Personal Access Tokens (`tg_pat_...`), Master Admin keys, or Edge Agent keys (`tg_live_...` for agent endpoints)."
+      }
+    },
+    "parameters": {
+      "AnalyticsRange": {
+        "name": "range",
+        "in": "query",
+        "required": false,
+        "description": "Relative lookback window (`15m`, `1h`, `6h`, `24h`, `7d`, `30d`).",
+        "schema": { "type": "string", "enum": ["15m", "1h", "6h", "24h", "7d", "30d"], "default": "24h" }
+      },
+      "AnalyticsFrom": {
+        "name": "from",
+        "in": "query",
+        "required": false,
+        "description": "Start timestamp (RFC3339 or `YYYY-MM-DD`).",
+        "schema": { "type": "string", "format": "date-time" }
+      },
+      "AnalyticsTo": {
+        "name": "to",
+        "in": "query",
+        "required": false,
+        "description": "End timestamp (RFC3339 or `YYYY-MM-DD`).",
+        "schema": { "type": "string", "format": "date-time" }
+      },
+      "AnalyticsBucketSec": {
+        "name": "bucket_sec",
+        "in": "query",
+        "required": false,
+        "description": "Timeseries bucket width in seconds (minimum 60).",
+        "schema": { "type": "integer", "minimum": 60 }
+      },
+      "AnalyticsHosts": {
+        "name": "hosts",
+        "in": "query",
+        "required": false,
+        "description": "Comma-separated list of hostnames (alias: `host`).",
+        "schema": { "type": "string" }
+      },
+      "AnalyticsPath": {
+        "name": "path",
+        "in": "query",
+        "required": false,
+        "description": "Request path filter.",
+        "schema": { "type": "string" }
+      },
+      "AnalyticsPathMode": {
+        "name": "path_mode",
+        "in": "query",
+        "required": false,
+        "description": "Path matching mode.",
+        "schema": { "type": "string", "enum": ["contains", "prefix", "exact"], "default": "contains" }
+      },
+      "AnalyticsIP": {
+        "name": "ip",
+        "in": "query",
+        "required": false,
+        "description": "Client IP address or CIDR prefix filter.",
+        "schema": { "type": "string" }
+      },
+      "AnalyticsMethods": {
+        "name": "methods",
+        "in": "query",
+        "required": false,
+        "description": "Comma-separated HTTP methods (e.g., `GET,POST`).",
+        "schema": { "type": "string" }
+      },
+      "AnalyticsStatusCodes": {
+        "name": "status_codes",
+        "in": "query",
+        "required": false,
+        "description": "Comma-separated HTTP status codes (100-599).",
+        "schema": { "type": "string" }
+      },
+      "AnalyticsStatusClass": {
+        "name": "status_class",
+        "in": "query",
+        "required": false,
+        "description": "HTTP status class filter.",
+        "schema": { "type": "string", "enum": ["2xx", "3xx", "4xx", "5xx"] }
+      },
+      "AnalyticsBlocked": {
+        "name": "blocked",
+        "in": "query",
+        "required": false,
+        "description": "Filter by blocked state.",
+        "schema": { "type": "string", "enum": ["all", "true", "false"], "default": "all" }
+      },
+      "AnalyticsRules": {
+        "name": "rules",
+        "in": "query",
+        "required": false,
+        "description": "Comma-separated rule reasons (alias: `rule`).",
+        "schema": { "type": "string" }
+      },
+      "AnalyticsUA": {
+        "name": "ua",
+        "in": "query",
+        "required": false,
+        "description": "Substring match on User-Agent.",
+        "schema": { "type": "string" }
+      },
+      "AnalyticsUACategory": {
+        "name": "ua_category",
+        "in": "query",
+        "required": false,
+        "description": "Classified User-Agent category.",
+        "schema": { "type": "string", "enum": ["browser", "good_bot", "ai_crawler", "scanner", "script", "empty"] }
+      },
+      "AnalyticsCountries": {
+        "name": "countries",
+        "in": "query",
+        "required": false,
+        "description": "Comma-separated ISO country codes (alias: `country`).",
+        "schema": { "type": "string" }
+      },
+      "AnalyticsASN": {
+        "name": "asn",
+        "in": "query",
+        "required": false,
+        "description": "Autonomous System Number (with or without `AS` prefix).",
+        "schema": { "type": "string" }
+      },
+      "AnalyticsDatacenter": {
+        "name": "datacenter",
+        "in": "query",
+        "required": false,
+        "description": "Filter by datacenter ASN classification.",
+        "schema": { "type": "string", "enum": ["all", "true", "false"], "default": "all" }
+      },
+      "AnalyticsMinLatencyMs": {
+        "name": "min_latency_ms",
+        "in": "query",
+        "required": false,
+        "description": "Minimum average request latency in milliseconds.",
+        "schema": { "type": "integer", "minimum": 1 }
+      },
+      "ExportRange": {
+        "name": "range",
+        "in": "query",
+        "required": false,
+        "description": "Lookback range for partition-pruned exports.",
+        "schema": { "type": "string", "enum": ["15m", "1h", "6h", "24h", "7d", "30d", "all"], "default": "24h" }
+      },
+      "ExportFrom": {
+        "name": "from",
+        "in": "query",
+        "required": false,
+        "description": "Start timestamp (RFC3339 or `YYYY-MM-DD`).",
+        "schema": { "type": "string", "format": "date-time" }
+      },
+      "ExportTo": {
+        "name": "to",
+        "in": "query",
+        "required": false,
+        "description": "End timestamp (RFC3339 or `YYYY-MM-DD`).",
+        "schema": { "type": "string", "format": "date-time" }
+      },
+      "ExportHost": {
+        "name": "host",
+        "in": "query",
+        "required": false,
+        "description": "Filter by request host.",
+        "schema": { "type": "string" }
+      },
+      "ExportIP": {
+        "name": "ip",
+        "in": "query",
+        "required": false,
+        "description": "Filter by valid client IP address or CIDR prefix.",
+        "schema": { "type": "string" }
+      },
+      "ExportBlocked": {
+        "name": "blocked",
+        "in": "query",
+        "required": false,
+        "description": "Filter by blocked flag (`true` or `false`).",
+        "schema": { "type": "string", "enum": ["true", "false"] }
+      },
+      "ExportRule": {
+        "name": "rule",
+        "in": "query",
+        "required": false,
+        "description": "Filter by `rule_hint`.",
+        "schema": { "type": "string" }
+      },
+      "ExportActiveOnly": {
+        "name": "active_only",
+        "in": "query",
+        "required": false,
+        "description": "When `true`, export only active non-expired bans.",
+        "schema": { "type": "boolean" }
+      },
+      "ExportDryRun": {
+        "name": "dry_run",
+        "in": "query",
+        "required": false,
+        "description": "Filter by dry-run flag (`true` or `false`).",
+        "schema": { "type": "string", "enum": ["true", "false"] }
+      },
+      "ExportAction": {
+        "name": "action",
+        "in": "query",
+        "required": false,
+        "description": "Filter decisions by action (e.g., `ban`, `unban`).",
+        "schema": { "type": "string" }
+      },
+      "ExportLimit": {
+        "name": "limit",
+        "in": "query",
+        "required": false,
+        "description": "Maximum rows to stream (default 100000, max 500000).",
+        "schema": { "type": "integer", "minimum": 1, "maximum": 500000, "default": 100000 }
+      }
+    },
+    "responses": {
+      "BadRequest": {
+        "description": "Invalid request parameters or payload.",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+          }
+        }
+      },
+      "Unauthorized": {
+        "description": "Missing, malformed, expired, or revoked Bearer token.",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+          }
+        }
+      },
+      "Forbidden": {
+        "description": "Authenticated token lacks the required scope (`read`, `write`, or `admin`).",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+          }
+        }
+      },
+      "NotFound": {
+        "description": "Requested resource was not found.",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+          }
+        }
+      },
+      "TooManyRequests": {
+        "description": "Rate limit exceeded. Wait according to the `Retry-After` header before retrying.",
+        "headers": {
+          "Retry-After": {
+            "description": "Seconds to wait before retrying.",
+            "schema": { "type": "integer", "example": 5 }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+          }
+        }
+      },
+      "InternalError": {
+        "description": "Unexpected server error.",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+          }
+        }
+      },
+      "NotImplemented": {
+        "description": "Optional subsystem store is not configured on this server.",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+          }
+        }
+      },
+      "ServiceUnavailable": {
+        "description": "Required backend subsystem is unavailable.",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+          }
+        }
+      },
+      "CSVDownload": {
+        "description": "Streaming CSV file attachment.",
+        "content": {
+          "text/csv": {
+            "schema": { "type": "string" }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "ErrorResponse": {
+        "type": "object",
+        "required": ["error"],
+        "properties": {
+          "error": { "type": "string" }
+        }
+      },
+      "EventBatch": {
+        "type": "object",
+        "required": ["agent_id", "agent_type", "window_start", "window_sec", "events"],
+        "properties": {
+          "agent_id": { "type": "string" },
+          "agent_type": { "type": "string" },
+          "window_start": { "type": "integer", "format": "int64" },
+          "window_sec": { "type": "integer" },
+          "dropped_local": { "type": "integer", "format": "int64" },
+          "events": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/AggregatedEvent" }
+          }
+        }
+      },
+      "AggregatedEvent": {
+        "type": "object",
+        "required": ["ip", "host", "method", "path", "status", "count"],
+        "properties": {
+          "ip": { "type": "string" },
+          "host": { "type": "string" },
+          "method": { "type": "string" },
+          "path": { "type": "string" },
+          "ua": { "type": "string" },
+          "status": { "type": "integer" },
+          "count": { "type": "integer" },
+          "avg_dur_ms": { "type": "integer" },
+          "blocked": { "type": "boolean" },
+          "rule_hint": { "type": "string" }
+        }
+      },
+      "DecisionsResponse": {
+        "type": "object",
+        "required": ["next_cursor", "reset", "has_more", "server_time", "changes", "allowlist", "policies"],
+        "properties": {
+          "next_cursor": { "type": "integer", "format": "int64" },
+          "reset": { "type": "boolean" },
+          "has_more": { "type": "boolean" },
+          "server_time": { "type": "integer", "format": "int64" },
+          "changes": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/DecisionChange" }
+          },
+          "allowlist_hash": { "type": "string" },
+          "allowlist": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/AllowlistEntry" }
+          },
+          "policies_hash": { "type": "string" },
+          "policies": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/RoutePolicy" }
+          }
+        }
+      },
+      "DecisionChange": {
+        "type": "object",
+        "properties": {
+          "rev": { "type": "integer", "format": "int64" },
+          "action": { "type": "string" },
+          "scope": { "type": "string" },
+          "target_type": { "type": "string" },
+          "target": { "type": "string" },
+          "status_code": { "type": "integer" },
+          "expires_at": { "type": "integer", "format": "int64" }
+        }
+      },
+      "AllowlistEntry": {
+        "type": "object",
+        "properties": {
+          "target_type": { "type": "string" },
+          "target": { "type": "string" }
+        }
+      },
+      "RoutePolicy": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string" },
+          "hosts": { "type": "array", "items": { "type": "string" } },
+          "methods": { "type": "array", "items": { "type": "string" } },
+          "path_prefixes": { "type": "array", "items": { "type": "string" } },
+          "exclude_path_prefixes": { "type": "array", "items": { "type": "string" } },
+          "burst_limit": { "type": "integer" },
+          "burst_window_sec": { "type": "integer" }
+        }
+      },
+      "OverviewStats": {
+        "type": "object",
+        "properties": {
+          "window": { "type": "string" },
+          "from": { "type": "string", "format": "date-time" },
+          "to": { "type": "string", "format": "date-time" },
+          "bucket_sec": { "type": "integer" },
+          "total_requests": { "type": "integer", "format": "int64" },
+          "blocked_requests": { "type": "integer", "format": "int64" },
+          "prev_total_requests": { "type": "integer", "format": "int64" },
+          "prev_blocked_requests": { "type": "integer", "format": "int64" },
+          "avg_latency_ms": { "type": "number", "format": "double" },
+          "unique_ips": { "type": "integer", "format": "int64" },
+          "active_bans": { "type": "integer", "format": "int64" },
+          "dry_run_hits": { "type": "integer", "format": "int64" },
+          "active_agents": { "type": "integer", "format": "int64" },
+          "geoip_enabled": { "type": "boolean" },
+          "timeseries": { "type": "array", "items": { "$ref": "#/components/schemas/TimeseriesBucket" } },
+          "top_blocked_ips": { "type": "array", "items": { "$ref": "#/components/schemas/TopCounter" } },
+          "top_countries": { "type": "array", "items": { "$ref": "#/components/schemas/TopCounter" } },
+          "top_paths": { "type": "array", "items": { "$ref": "#/components/schemas/TopCounter" } },
+          "recent_decisions": { "type": "array", "items": { "$ref": "#/components/schemas/DecisionItem" } }
+        }
+      },
+      "TimeseriesBucket": {
+        "type": "object",
+        "properties": {
+          "ts": { "type": "string", "format": "date-time" },
+          "total": { "type": "integer", "format": "int64" },
+          "allowed": { "type": "integer", "format": "int64" },
+          "blocked": { "type": "integer", "format": "int64" },
+          "status_4xx": { "type": "integer", "format": "int64" },
+          "status_5xx": { "type": "integer", "format": "int64" },
+          "avg_dur_ms": { "type": "number", "format": "double" },
+          "unique_ips": { "type": "integer", "format": "int64" },
+          "bans_created": { "type": "integer", "format": "int64" },
+          "shadow_hits": { "type": "integer", "format": "int64" },
+          "online_agents": { "type": "integer", "format": "int64" }
+        }
+      },
+      "TopCounter": {
+        "type": "object",
+        "properties": {
+          "key": { "type": "string" },
+          "count": { "type": "integer", "format": "int64" },
+          "country_code": { "type": "string" },
+          "asn": { "type": "integer", "format": "int64" },
+          "as_org": { "type": "string" },
+          "is_datacenter": { "type": "boolean" }
+        }
+      },
+      "TrafficEventRow": {
+        "type": "object",
+        "properties": {
+          "window_start": { "type": "string", "format": "date-time" },
+          "agent_id": { "type": "string" },
+          "client_ip": { "type": "string" },
+          "country_code": { "type": "string" },
+          "asn": { "type": "integer", "format": "int64" },
+          "as_org": { "type": "string" },
+          "is_datacenter": { "type": "boolean" },
+          "host": { "type": "string" },
+          "method": { "type": "string" },
+          "path": { "type": "string" },
+          "user_agent": { "type": "string" },
+          "status_code": { "type": "integer" },
+          "req_count": { "type": "integer" },
+          "avg_dur_ms": { "type": "integer" },
+          "blocked": { "type": "boolean" },
+          "rule_hint": { "type": "string" }
+        }
+      },
+      "BreakdownRow": {
+        "type": "object",
+        "properties": {
+          "key": { "type": "string" },
+          "label": { "type": "string" },
+          "total": { "type": "integer", "format": "int64" },
+          "blocked": { "type": "integer", "format": "int64" },
+          "status_4xx": { "type": "integer", "format": "int64" },
+          "status_5xx": { "type": "integer", "format": "int64" },
+          "avg_dur_ms": { "type": "number", "format": "double" },
+          "unique_ips": { "type": "integer", "format": "int64" },
+          "share_pct": { "type": "number", "format": "double" },
+          "country_code": { "type": "string" },
+          "asn": { "type": "integer", "format": "int64" },
+          "as_org": { "type": "string" },
+          "is_datacenter": { "type": "boolean" },
+          "last_seen": { "type": "string" }
+        }
+      },
+      "HeatmapCell": {
+        "type": "object",
+        "properties": {
+          "day_of_week": { "type": "integer", "minimum": 0, "maximum": 6 },
+          "hour": { "type": "integer", "minimum": 0, "maximum": 23 },
+          "total": { "type": "integer", "format": "int64" },
+          "blocked": { "type": "integer", "format": "int64" }
+        }
+      },
+      "AnalyticsFacets": {
+        "type": "object",
+        "properties": {
+          "hosts": { "type": "array", "items": { "type": "string" } },
+          "rules": { "type": "array", "items": { "type": "string" } },
+          "methods": { "type": "array", "items": { "type": "string" } },
+          "countries": { "type": "array", "items": { "type": "string" } }
+        }
+      },
+      "AnalyticsSummaryResponse": {
+        "type": "object",
+        "properties": {
+          "from": { "type": "string", "format": "date-time" },
+          "to": { "type": "string", "format": "date-time" },
+          "bucket_sec": { "type": "integer" },
+          "total_requests": { "type": "integer", "format": "int64" },
+          "allowed_requests": { "type": "integer", "format": "int64" },
+          "blocked_requests": { "type": "integer", "format": "int64" },
+          "prev_total_requests": { "type": "integer", "format": "int64" },
+          "prev_blocked_requests": { "type": "integer", "format": "int64" },
+          "unique_ips": { "type": "integer", "format": "int64" },
+          "unique_hosts": { "type": "integer", "format": "int64" },
+          "unique_paths": { "type": "integer", "format": "int64" },
+          "avg_latency_ms": { "type": "number", "format": "double" },
+          "error_5xx": { "type": "integer", "format": "int64" },
+          "probe_401_404": { "type": "integer", "format": "int64" },
+          "timeseries": { "type": "array", "items": { "$ref": "#/components/schemas/TimeseriesBucket" } },
+          "top_hosts": { "type": "array", "items": { "$ref": "#/components/schemas/BreakdownRow" } },
+          "top_paths": { "type": "array", "items": { "$ref": "#/components/schemas/BreakdownRow" } },
+          "methods": { "type": "array", "items": { "$ref": "#/components/schemas/BreakdownRow" } },
+          "status_codes": { "type": "array", "items": { "$ref": "#/components/schemas/BreakdownRow" } },
+          "status_classes": { "type": "array", "items": { "$ref": "#/components/schemas/BreakdownRow" } },
+          "heatmap": { "type": "array", "items": { "$ref": "#/components/schemas/HeatmapCell" } },
+          "facets": { "$ref": "#/components/schemas/AnalyticsFacets" }
+        }
+      },
+      "AnalyticsAttacksResponse": {
+        "type": "object",
+        "properties": {
+          "from": { "type": "string", "format": "date-time" },
+          "to": { "type": "string", "format": "date-time" },
+          "bucket_sec": { "type": "integer" },
+          "total_blocked": { "type": "integer", "format": "int64" },
+          "total_decisions": { "type": "integer", "format": "int64" },
+          "shadow_decisions": { "type": "integer", "format": "int64" },
+          "datacenter_requests": { "type": "integer", "format": "int64" },
+          "datacenter_blocked": { "type": "integer", "format": "int64" },
+          "residential_blocked": { "type": "integer", "format": "int64" },
+          "timeseries": { "type": "array", "items": { "$ref": "#/components/schemas/TimeseriesBucket" } },
+          "block_reasons": { "type": "array", "items": { "$ref": "#/components/schemas/BreakdownRow" } },
+          "top_offending_ips": { "type": "array", "items": { "$ref": "#/components/schemas/BreakdownRow" } },
+          "top_subnets": { "type": "array", "items": { "$ref": "#/components/schemas/BreakdownRow" } },
+          "top_asns": { "type": "array", "items": { "$ref": "#/components/schemas/BreakdownRow" } },
+          "top_countries": { "type": "array", "items": { "$ref": "#/components/schemas/BreakdownRow" } },
+          "targeted_endpoints": { "type": "array", "items": { "$ref": "#/components/schemas/BreakdownRow" } },
+          "ua_categories": { "type": "array", "items": { "$ref": "#/components/schemas/BreakdownRow" } },
+          "top_user_agents": { "type": "array", "items": { "$ref": "#/components/schemas/BreakdownRow" } },
+          "facets": { "$ref": "#/components/schemas/AnalyticsFacets" }
+        }
+      },
+      "AnalyticsExplorerResponse": {
+        "type": "object",
+        "properties": {
+          "from": { "type": "string", "format": "date-time" },
+          "to": { "type": "string", "format": "date-time" },
+          "total_count": { "type": "integer", "format": "int64" },
+          "limit": { "type": "integer" },
+          "offset": { "type": "integer" },
+          "events": { "type": "array", "items": { "$ref": "#/components/schemas/TrafficEventRow" } },
+          "facets": { "$ref": "#/components/schemas/AnalyticsFacets" }
+        }
+      },
+      "IPDossierResponse": {
+        "type": "object",
+        "properties": {
+          "ip": { "type": "string" },
+          "from": { "type": "string", "format": "date-time" },
+          "to": { "type": "string", "format": "date-time" },
+          "country_code": { "type": "string" },
+          "asn": { "type": "integer", "format": "int64" },
+          "as_org": { "type": "string" },
+          "is_datacenter": { "type": "boolean" },
+          "total_requests": { "type": "integer", "format": "int64" },
+          "blocked_requests": { "type": "integer", "format": "int64" },
+          "avg_latency_ms": { "type": "number", "format": "double" },
+          "first_seen": { "type": ["string", "null"], "format": "date-time" },
+          "last_seen": { "type": ["string", "null"], "format": "date-time" },
+          "timeseries": { "type": "array", "items": { "$ref": "#/components/schemas/TimeseriesBucket" } },
+          "top_hosts": { "type": "array", "items": { "$ref": "#/components/schemas/BreakdownRow" } },
+          "top_paths": { "type": "array", "items": { "$ref": "#/components/schemas/BreakdownRow" } },
+          "user_agents": { "type": "array", "items": { "$ref": "#/components/schemas/BreakdownRow" } },
+          "status_codes": { "type": "array", "items": { "$ref": "#/components/schemas/BreakdownRow" } },
+          "decisions": { "type": "array", "items": { "$ref": "#/components/schemas/DecisionItem" } }
+        }
+      },
+      "DataPurgeRequest": {
+        "type": "object",
+        "required": ["dry_run", "target"],
+        "properties": {
+          "dry_run": { "type": "boolean" },
+          "target": { "type": "string", "enum": ["events", "decisions", "both"] },
+          "before": { "type": "string" },
+          "from": { "type": "string" },
+          "to": { "type": "string" },
+          "hosts": { "type": "array", "items": { "type": "string" } },
+          "path": { "type": "string" },
+          "ip": { "type": "string" },
+          "status_codes": { "type": "array", "items": { "type": "integer" } },
+          "status_class": { "type": "string" },
+          "blocked": { "type": "string", "enum": ["all", "true", "false"] },
+          "rule_reasons": { "type": "array", "items": { "type": "string" } },
+          "only_expired_bans": { "type": "boolean" }
+        }
+      },
+      "DataPurgeResponse": {
+        "type": "object",
+        "properties": {
+          "dry_run": { "type": "boolean" },
+          "matched_events": { "type": "integer", "format": "int64" },
+          "deleted_events": { "type": "integer", "format": "int64" },
+          "matched_decisions": { "type": "integer", "format": "int64" },
+          "deleted_decisions": { "type": "integer", "format": "int64" }
+        }
+      },
+      "DecisionItem": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "integer", "format": "int64" },
+          "revision_id": { "type": "integer", "format": "int64" },
+          "scope": { "type": "string" },
+          "target_type": { "type": "string" },
+          "target_value": { "type": "string" },
+          "country_code": { "type": "string" },
+          "asn": { "type": "integer", "format": "int64" },
+          "as_org": { "type": "string" },
+          "is_datacenter": { "type": "boolean" },
+          "action": { "type": "string" },
+          "status_code": { "type": "integer" },
+          "reason": { "type": "string" },
+          "dry_run": { "type": "boolean" },
+          "expires_at": { "type": ["string", "null"], "format": "date-time" },
+          "created_at": { "type": "string", "format": "date-time" },
+          "updated_at": { "type": "string", "format": "date-time" }
+        }
+      },
+      "CreateDecisionRequest": {
+        "type": "object",
+        "required": ["target_type", "target_value", "status_code", "reason"],
+        "properties": {
+          "target_type": { "type": "string", "enum": ["ip", "cidr", "domain"] },
+          "target_value": { "type": "string" },
+          "status_code": { "type": "integer", "enum": [403, 429] },
+          "reason": { "type": "string" },
+          "duration_sec": { "type": "integer", "description": "0 for permanent ban." }
+        }
+      },
+      "RuleConfig": {
+        "type": "object",
+        "properties": {
+          "hosts": { "type": "array", "items": { "type": "string" } },
+          "methods": { "type": "array", "items": { "type": "string" } },
+          "path_prefixes": { "type": "array", "items": { "type": "string" } },
+          "exclude_path_prefixes": { "type": "array", "items": { "type": "string" } },
+          "rule_mode": { "type": "string", "enum": ["rate", "auth_fail", "404_burst", "ai_scraper"] },
+          "local_burst_limit": { "type": "integer" },
+          "local_burst_window_sec": { "type": "integer" },
+          "action_mode": { "type": "string", "enum": ["ban", "rate_limit", "dry_run"] },
+          "bots": { "type": "array", "items": { "type": "string" } },
+          "datacenter_rigor": { "type": "number", "format": "double" }
+        }
+      },
+      "RuleItem": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "rule_key": { "type": "string" },
+          "is_custom": { "type": "boolean" },
+          "description": { "type": "string" },
+          "enabled": { "type": "boolean" },
+          "dry_run": { "type": "boolean" },
+          "threshold": { "type": "integer" },
+          "window_sec": { "type": "integer" },
+          "ban_duration_sec": { "type": "integer" },
+          "status_code": { "type": "integer" },
+          "config": { "$ref": "#/components/schemas/RuleConfig" },
+          "updated_at": { "type": "string", "format": "date-time" }
+        }
+      },
+      "CreateRuleRequest": {
+        "type": "object",
+        "required": ["name", "enabled", "dry_run", "threshold", "window_sec", "ban_duration_sec", "status_code", "config"],
+        "properties": {
+          "name": { "type": "string" },
+          "description": { "type": "string" },
+          "enabled": { "type": "boolean" },
+          "dry_run": { "type": "boolean" },
+          "threshold": { "type": "integer" },
+          "window_sec": { "type": "integer" },
+          "ban_duration_sec": { "type": "integer" },
+          "status_code": { "type": "integer" },
+          "config": { "$ref": "#/components/schemas/RuleConfig" }
+        }
+      },
+      "UpdateRuleRequest": {
+        "type": "object",
+        "properties": {
+          "description": { "type": "string" },
+          "enabled": { "type": "boolean" },
+          "dry_run": { "type": "boolean" },
+          "threshold": { "type": "integer" },
+          "window_sec": { "type": "integer" },
+          "ban_duration_sec": { "type": "integer" },
+          "status_code": { "type": "integer" },
+          "config": { "$ref": "#/components/schemas/RuleConfig" }
+        }
+      },
+      "AllowlistItem": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "integer", "format": "int64" },
+          "scope": { "type": "string" },
+          "target_type": { "type": "string" },
+          "target_value": { "type": "string" },
+          "note": { "type": "string" },
+          "created_at": { "type": "string", "format": "date-time" }
+        }
+      },
+      "CreateAllowlistRequest": {
+        "type": "object",
+        "required": ["target_type", "target_value"],
+        "properties": {
+          "target_type": { "type": "string", "enum": ["ip", "cidr", "domain"] },
+          "target_value": { "type": "string" },
+          "note": { "type": "string" }
+        }
+      },
+      "AgentItem": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "name": { "type": "string" },
+          "agent_type": { "type": "string" },
+          "api_key_prefix": { "type": "string" },
+          "last_seen_at": { "type": ["string", "null"], "format": "date-time" },
+          "last_cursor": { "type": "integer", "format": "int64" },
+          "is_active": { "type": "boolean" },
+          "created_at": { "type": "string", "format": "date-time" }
+        }
+      },
+      "CreateAgentRequest": {
+        "type": "object",
+        "required": ["name", "agent_type"],
+        "properties": {
+          "name": { "type": "string", "maxLength": 80 },
+          "agent_type": { "type": "string" }
+        }
+      },
+      "CreateAgentResponse": {
+        "type": "object",
+        "required": ["agent", "api_key"],
+        "properties": {
+          "agent": { "$ref": "#/components/schemas/AgentItem" },
+          "api_key": { "type": "string", "description": "One-time raw agent API key (`tg_live_...`)." }
+        }
+      },
+      "AlertChannelItem": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "name": { "type": "string" },
+          "channel_type": { "type": "string", "enum": ["discord", "telegram", "slack", "webhook"] },
+          "enabled": { "type": "boolean" },
+          "cooldown_sec": { "type": "integer" },
+          "notify_dry_run": { "type": "boolean" },
+          "target_masked": { "type": "string" },
+          "last_sent_at": { "type": ["string", "null"], "format": "date-time" },
+          "last_error": { "type": "string" },
+          "created_at": { "type": "string", "format": "date-time" },
+          "updated_at": { "type": "string", "format": "date-time" }
+        }
+      },
+      "CreateAlertChannelRequest": {
+        "type": "object",
+        "required": ["name", "channel_type", "enabled"],
+        "properties": {
+          "name": { "type": "string" },
+          "channel_type": { "type": "string", "enum": ["discord", "telegram", "slack", "webhook"] },
+          "enabled": { "type": "boolean" },
+          "cooldown_sec": { "type": "integer" },
+          "notify_dry_run": { "type": "boolean" },
+          "webhook_url": { "type": "string" },
+          "bot_token": { "type": "string" },
+          "chat_id": { "type": "string" },
+          "hmac_secret": { "type": "string" }
+        }
+      },
+      "UpdateAlertChannelRequest": {
+        "type": "object",
+        "properties": {
+          "name": { "type": "string" },
+          "enabled": { "type": "boolean" },
+          "cooldown_sec": { "type": "integer" },
+          "notify_dry_run": { "type": "boolean" }
+        }
+      },
+      "GeoIPSettingsResponse": {
+        "type": "object",
+        "properties": {
+          "enabled": { "type": "boolean" },
+          "has_license_key": { "type": "boolean" },
+          "license_key_masked": { "type": "string" },
+          "datacenter_rigor": { "type": "number", "format": "double" },
+          "datacenter_asns": { "type": "string" },
+          "refresh_interval_hours": { "type": "integer" },
+          "last_sync_at": { "type": ["string", "null"], "format": "date-time" },
+          "last_error": { "type": "string" },
+          "updated_at": { "type": "string", "format": "date-time" },
+          "country_db_loaded": { "type": "boolean" },
+          "asn_db_loaded": { "type": "boolean" },
+          "country_db_path": { "type": "string" },
+          "asn_db_path": { "type": "string" },
+          "using_env_key": { "type": "boolean" }
+        }
+      },
+      "UpdateGeoIPSettingsRequest": {
+        "type": "object",
+        "properties": {
+          "enabled": { "type": ["boolean", "null"] },
+          "license_key": { "type": ["string", "null"] },
+          "clear_license_key": { "type": "boolean" },
+          "datacenter_rigor": { "type": ["number", "null"], "format": "double" },
+          "datacenter_asns": { "type": ["string", "null"] },
+          "refresh_interval_hours": { "type": ["integer", "null"] }
+        }
+      },
+      "APITokenItem": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "tenant_id": { "type": "string", "format": "uuid" },
+          "name": { "type": "string" },
+          "token_prefix": { "type": "string" },
+          "scopes": {
+            "type": "array",
+            "items": { "type": "string", "enum": ["read", "write"] }
+          },
+          "expires_at": { "type": ["string", "null"], "format": "date-time" },
+          "last_used_at": { "type": ["string", "null"], "format": "date-time" },
+          "revoked_at": { "type": ["string", "null"], "format": "date-time" },
+          "created_at": { "type": "string", "format": "date-time" }
+        }
+      },
+      "CreateAPITokenRequest": {
+        "type": "object",
+        "required": ["name"],
+        "properties": {
+          "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+          "scopes": {
+            "type": "array",
+            "items": { "type": "string", "enum": ["read", "write"] },
+            "default": ["read"]
+          },
+          "expires_in_days": { "type": ["integer", "null"], "minimum": 0, "maximum": 3650 }
+        }
+      },
+      "CreateAPITokenResponse": {
+        "allOf": [
+          { "$ref": "#/components/schemas/APITokenItem" },
+          {
+            "type": "object",
+            "required": ["token"],
+            "properties": {
+              "token": { "type": "string", "description": "One-time raw Personal Access Token (`tg_pat_...`). Never returned again." }
+            }
+          }
+        ]
+      }
+    }
+  }
+}

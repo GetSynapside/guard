@@ -336,3 +336,121 @@ func TestAdminAlertsCRUDMaskingAndSSRFRejection(t *testing.T) {
 		t.Fatal("raw discord webhook token must never appear in response")
 	}
 }
+
+type decisionsFilterStubStore struct {
+	stubStore
+	items     []protocol.DecisionItem
+	lastLimit int
+}
+
+func (s *decisionsFilterStubStore) ListDecisions(_ context.Context, _ string, limit int) ([]protocol.DecisionItem, error) {
+	s.lastLimit = limit
+	return s.items, nil
+}
+
+func TestServerHandlerScopedRoutesAndDecisionFilters(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	adminKey := "unit_test_admin_key"
+	future := time.Now().Add(time.Hour)
+	past := time.Now().Add(-time.Hour)
+
+	store := &decisionsFilterStubStore{
+		items: []protocol.DecisionItem{
+			{ID: 1, Scope: "tenant", TargetType: "ip", TargetValue: "1.1.1.1", Action: "ban", DryRun: false, Reason: "burst_404_scanner", ExpiresAt: &future},
+			{ID: 2, Scope: "tenant", TargetType: "ip", TargetValue: "2.2.2.2", Action: "ban", DryRun: true, Reason: "ai_scraper", ExpiresAt: &future},
+			{ID: 3, Scope: "global", TargetType: "cidr", TargetValue: "10.0.0.0/8", Action: "ban", DryRun: false, Reason: "layer2_subnet", ExpiresAt: &past},
+			{ID: 4, Scope: "tenant", TargetType: "ip", TargetValue: "3.3.3.3", Action: "unban", DryRun: false, Reason: "manual unban", ExpiresAt: nil},
+		},
+	}
+	tokenStore := newFakeAPITokenStore()
+	readTok, err := tokenStore.CreateAPIToken(context.Background(), "t-pat", "reader", []string{"read"}, nil)
+	if err != nil {
+		t.Fatalf("create read token: %v", err)
+	}
+	authenticator := auth.NewAuthenticator(adminKey, nil)
+	authenticator.SetTokenLookup(tokenStore.LookupByHash)
+	decSvc := decisions.NewService(store, logger)
+	srv := NewServer(store, authenticator, nil, decSvc, nil, metrics.NoopRecorder{}, logger, "t-default", 1024)
+	srv.SetAPITokenStore(tokenStore)
+	handler := srv.Handler()
+
+	// 1. Read PAT allowed on overview/openapi/docs/decisions, denied on write/admin
+	for _, path := range []string{"/v1/admin/overview", "/v1/openapi.json", "/v1/docs", "/v1/admin/decisions"} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Header.Set("Authorization", "Bearer "+readTok.Token)
+		req.Header.Set("X-Tenant-ID", "t-spoof")
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s with read PAT: expected 200, got %d (%s)", path, rec.Code, rec.Body.String())
+		}
+	}
+	for _, tc := range []struct {
+		method string
+		path   string
+	}{
+		{http.MethodPost, "/v1/admin/decisions"},
+		{http.MethodGet, "/v1/admin/tokens"},
+		{http.MethodPost, "/v1/admin/tokens"},
+	} {
+		req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(`{}`))
+		req.Header.Set("Authorization", "Bearer "+readTok.Token)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("%s %s with read PAT: expected 403, got %d", tc.method, tc.path, rec.Code)
+		}
+	}
+
+	// 2. Decision filters: active_only + dry_run=false + scope=tenant + target_type=ip + reason=burst
+	reqFilt := httptest.NewRequest(http.MethodGet, "/v1/admin/decisions?action=ban&scope=tenant&dry_run=false&active_only=true&target_type=ip&reason=burst", nil)
+	reqFilt.Header.Set("Authorization", "Bearer "+adminKey)
+	recFilt := httptest.NewRecorder()
+	handler.ServeHTTP(recFilt, reqFilt)
+	if recFilt.Code != http.StatusOK {
+		t.Fatalf("filtered decisions: expected 200, got %d", recFilt.Code)
+	}
+	var resp struct {
+		Decisions []protocol.DecisionItem `json:"decisions"`
+	}
+	if err := json.NewDecoder(recFilt.Body).Decode(&resp); err != nil {
+		t.Fatalf("decode filtered decisions: %v", err)
+	}
+	if len(resp.Decisions) != 1 || resp.Decisions[0].ID != 1 {
+		t.Fatalf("expected only decision ID 1, got %+v", resp.Decisions)
+	}
+	if store.lastLimit != 200 {
+		t.Fatalf("expected filtered ListDecisions fetchLimit=200, got %d", store.lastLimit)
+	}
+
+	// 2b. Filtered request with limit=500 still passes fetchLimit=200 (never exceeds ListDecisions cap)
+	reqFiltHigh := httptest.NewRequest(http.MethodGet, "/v1/admin/decisions?action=ban&limit=500", nil)
+	reqFiltHigh.Header.Set("Authorization", "Bearer "+adminKey)
+	recFiltHigh := httptest.NewRecorder()
+	handler.ServeHTTP(recFiltHigh, reqFiltHigh)
+	if recFiltHigh.Code != http.StatusOK {
+		t.Fatalf("filtered decisions limit=500: expected 200, got %d", recFiltHigh.Code)
+	}
+	if store.lastLimit != 200 {
+		t.Fatalf("expected filtered ListDecisions fetchLimit=200 for limit=500, got %d", store.lastLimit)
+	}
+
+	// 3. Unmatched filter returns [] not null
+	reqEmpty := httptest.NewRequest(http.MethodGet, "/v1/admin/decisions?reason=no-such-reason", nil)
+	reqEmpty.Header.Set("Authorization", "Bearer "+adminKey)
+	recEmpty := httptest.NewRecorder()
+	handler.ServeHTTP(recEmpty, reqEmpty)
+	if !strings.Contains(recEmpty.Body.String(), `"decisions":[]`) {
+		t.Fatalf("expected empty JSON array, got %s", recEmpty.Body.String())
+	}
+
+	// 4. Verify Server.tenantForAdmin pins PATs to their own tenant (ignores X-Tenant-ID)
+	reqPin := httptest.NewRequest(http.MethodGet, "/v1/admin/overview", nil)
+	reqPin.Header.Set("X-Tenant-ID", "t-spoofed")
+	patCtx := context.WithValue(reqPin.Context(), contextKeyAdminIdentity{}, &auth.APITokenIdentity{
+		TokenID: "tok-1", TenantID: "t-real", IsMasterAdmin: false,
+	})
+	if got := srv.tenantForAdmin(reqPin.WithContext(patCtx)); got != "t-real" {
+		t.Fatalf("expected PAT pinned tenant t-real, got %q", got)
+	}
+}

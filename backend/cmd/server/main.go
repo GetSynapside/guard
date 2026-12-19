@@ -193,9 +193,12 @@ func main() {
 	pipeline.Start(ctx)
 
 	authenticator := auth.NewAuthenticator(cfg.AdminAPIKey, store.LookupAgentByHash)
+	authenticator.SetTokenLookup(store.LookupAPITokenByHash)
 	srv := api.NewServer(store, authenticator, pipeline, decisionsSvc, engine, rec, logger, defaultTenantID, cfg.MaxDecompressed)
 	srv.SetAlertManager(alertStore, alertNotifier)
 	srv.SetAnalyticsStore(store)
+	srv.SetAPITokenStore(store)
+	srv.SetExportStore(store)
 	srv.SetGeoIP(geoipSvc)
 	srv.SetGeoIPSettingsManager(geoipSettingsStore, geoipSvc, cfg.MaxMindLicenseKey)
 

@@ -1,0 +1,119 @@
+<% content_for :title, "Exports — Synapside Guard" %>
+
+<%
+  datasets = [
+    { dataset: "traffic_ml.csv", label: "Traffic ML",     desc: "Enriched traffic events joined with GeoIP and decisions" },
+    { dataset: "traffic.csv",    label: "Traffic Events", desc: "Raw sanitized HTTP request windows" },
+    { dataset: "decisions.csv",  label: "Decisions",      desc: "Active, expired, and dry-run bans" },
+    { dataset: "rules.csv",      label: "Rules",          desc: "Built-in and custom detection rules" },
+    { dataset: "allowlist.csv",  label: "Allowlist",      desc: "Protected IPs and CIDR ranges" },
+    { dataset: "agents.csv",     label: "Agents",         desc: "Registered edge nodes (keys redacted)" },
+    { dataset: "alerts.csv",     label: "Alerts",         desc: "Alert channels (secrets redacted)" }
+  ]
+%>
+
+<form method="get" action="<%= api_access_export_path(dataset: "bundle.zip") %>" data-turbo="false" class="space-y-6">
+  <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+    <h1 class="text-2xl font-semibold tracking-tight">Exports</h1>
+
+    <div class="flex items-center gap-2">
+      <select id="export_range" name="range" aria-label="Time window" class="select select-sm h-9 w-36">
+        <option value="24h">Last 24h</option>
+        <option value="7d" selected>Last 7d</option>
+        <option value="30d">Last 30d</option>
+        <option value="all">All (365d)</option>
+      </select>
+
+      <select id="export_limit" name="limit" aria-label="Row limit" class="select select-sm h-9 w-36 tabular-nums">
+        <option value="10000">10,000 rows</option>
+        <option value="50000">50,000 rows</option>
+        <option value="100000" selected>100,000 rows</option>
+        <option value="500000">500,000 rows</option>
+      </select>
+    </div>
+  </div>
+
+  <!-- Full Bundle -->
+  <section class="card bg-base-100 border border-base-300/80 overflow-hidden">
+    <div tabindex="0" role="region" aria-label="Full bundle export" class="overflow-x-auto">
+      <table class="table table-fixed w-full">
+        <colgroup>
+          <col class="w-[40%]">
+          <col class="w-[25%]">
+          <col class="w-[18%]">
+          <col class="w-[17%]">
+        </colgroup>
+        <thead>
+          <tr class="text-xs font-medium text-base-content/70 border-b border-base-200">
+            <th>Dataset</th>
+            <th>File</th>
+            <th>Format</th>
+            <th class="text-right">Action</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr class="hover:bg-base-200/30">
+            <th scope="row">
+              <div class="text-sm font-semibold">Full Bundle</div>
+              <div class="text-xs font-normal text-base-content/60">All 7 CSV tables plus metadata.json</div>
+            </th>
+            <td class="font-mono text-xs text-base-content/70">bundle.zip</td>
+            <td>
+              <span class="badge badge-xs badge-primary font-mono">ZIP</span>
+            </td>
+            <td class="text-right">
+              <button type="submit"
+                      formaction="<%= api_access_export_path(dataset: "bundle.zip") %>"
+                      class="btn btn-primary btn-xs h-7 px-3">
+                Download
+              </button>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- Individual CSVs -->
+  <section class="card bg-base-100 border border-base-300/80 overflow-hidden">
+    <div tabindex="0" role="region" aria-label="Individual CSV exports" class="overflow-x-auto">
+      <table class="table table-fixed w-full">
+        <colgroup>
+          <col class="w-[40%]">
+          <col class="w-[25%]">
+          <col class="w-[18%]">
+          <col class="w-[17%]">
+        </colgroup>
+        <thead>
+          <tr class="text-xs font-medium text-base-content/70 border-b border-base-200">
+            <th>Dataset</th>
+            <th>File</th>
+            <th>Format</th>
+            <th class="text-right">Action</th>
+          </tr>
+        </thead>
+        <tbody>
+          <% datasets.each do |ds| %>
+            <tr class="hover:bg-base-200/30 border-b border-base-200/70 last:border-b-0">
+              <th scope="row">
+                <div class="text-sm font-medium"><%= ds[:label] %></div>
+                <div class="text-xs font-normal text-base-content/60"><%= ds[:desc] %></div>
+              </th>
+              <td class="font-mono text-xs text-base-content/70"><%= ds[:dataset] %></td>
+              <td>
+                <span class="badge badge-xs badge-ghost font-mono">CSV</span>
+              </td>
+              <td class="text-right">
+                <button type="submit"
+                        formaction="<%= api_access_export_path(dataset: ds[:dataset]) %>"
+                        class="btn btn-outline btn-xs h-7 px-3">
+                  Download
+                </button>
+              </td>
+            </tr>
+          <% end %>
+        </tbody>
+      </table>
+    </div>
+  </section>
+</form>

@@ -139,6 +139,9 @@ func (s *Store) Migrate(ctx context.Context) error {
 	if _, err := s.Pool.Exec(ctx, migrations.GeoIPSettingsSQL); err != nil {
 		return fmt.Errorf("run 005_geoip_settings.sql: %w", err)
 	}
+	if _, err := s.Pool.Exec(ctx, migrations.APITokensSQL); err != nil {
+		return fmt.Errorf("run 006_api_tokens.sql: %w", err)
+	}
 	return nil
 }
 

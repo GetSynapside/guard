@@ -5,6 +5,17 @@ require "uri"
 # Server-side BFF client for Synapside Guard Go Backend (/v1/admin/*).
 # Keeps GUARD_ADMIN_API_KEY strictly on the server and enforces short timeouts.
 class GuardApiClient
+  EXPORT_DATASETS = %w[
+    traffic.csv
+    traffic_ml.csv
+    decisions.csv
+    rules.csv
+    allowlist.csv
+    agents.csv
+    alerts.csv
+    bundle.zip
+  ].freeze
+
   class Error < StandardError
     attr_reader :status
     def initialize(message, status: nil)
@@ -182,6 +193,50 @@ class GuardApiClient
 
   def test_alert(id)
     request(:post, "/v1/admin/alerts/#{URI.encode_uri_component(id.to_s)}/test")
+  end
+
+  def api_tokens
+    request(:get, "/v1/admin/tokens").fetch("tokens", [])
+  end
+
+  def create_api_token(name:, scopes:, expires_in_days: nil)
+    payload = { name: name, scopes: scopes }
+    payload[:expires_in_days] = expires_in_days.to_i if expires_in_days.present? && expires_in_days.to_i > 0
+    request(:post, "/v1/admin/tokens", body: payload)
+  end
+
+  def revoke_api_token(id)
+    request(:delete, "/v1/admin/tokens/#{URI.encode_uri_component(id.to_s)}")
+  end
+
+  def openapi_spec
+    request(:get, "/v1/openapi.json")
+  end
+
+  def export_dataset(dataset, params = {})
+    ds = dataset.to_s
+    unless EXPORT_DATASETS.include?(ds)
+      raise Error.new("Invalid dataset", status: 400)
+    end
+
+    query = compact_query(params)
+    uri = URI.parse("#{@base_url}/v1/admin/exports/#{ds}")
+    uri.query = URI.encode_www_form(query) if query.present?
+
+    http = Net::HTTP.new(uri.host, uri.port)
+    http.use_ssl = (uri.scheme == "https")
+    http.open_timeout = 5
+    http.read_timeout = 120
+
+    req = Net::HTTP::Get.new(uri)
+    req["Authorization"] = "Bearer #{@api_key}"
+    res = http.request(req)
+    unless res.is_a?(Net::HTTPSuccess)
+      raise Error.new("Export failed (#{res.code})", status: res.code.to_i)
+    end
+    [ res.body.to_s, res["Content-Type"].to_s, res["Content-Disposition"].to_s ]
+  rescue Errno::ECONNREFUSED, Net::OpenTimeout, Net::ReadTimeout, SocketError
+    raise Error.new("Backend unavailable or export timed out — verify Go Control Plane is running", status: 503)
   end
 
   private

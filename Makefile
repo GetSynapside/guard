@@ -41,7 +41,14 @@ test-dashboard:
 
 dashboard:
 	@set -a && [ -f .env ] && . ./.env && set +a && \
-		cd dashboard && PATH="$(RBENV_PATH)" bin/rails server -b 127.0.0.1 -p 3000
+		cd dashboard && \
+		npm run build:css && \
+		{ \
+			npm run watch:css & \
+			CSS_PID=$$!; \
+			trap 'pkill -P $$CSS_PID 2>/dev/null || true; kill $$CSS_PID 2>/dev/null || true' EXIT INT TERM; \
+			PATH="$(RBENV_PATH)" bin/rails server -b 127.0.0.1 -p 3000; \
+		}
 
 simulate-attack:
 	@echo "Simulating bad_user_agent (sqlmap) from 203.0.113.77 against Traefik (http://127.0.0.1:8000)..."

@@ -1,0 +1,226 @@
+<% content_for :title, "API Access — Synapside Guard" %>
+
+<%
+  all_tokens = Array(@tokens)
+  now_utc = Time.now.utc
+  token_expired = lambda do |tok|
+    raw = tok["expires_at"]
+    return false if raw.blank?
+    t = Time.parse(raw.to_s).utc rescue nil
+    t.present? && t <= now_utc
+  end
+%>
+
+<div class="space-y-6">
+  <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+    <h1 class="text-2xl font-semibold tracking-tight">API Access</h1>
+
+    <div class="flex items-center gap-2">
+      <%= link_to ApiAccessController::DOCS_URL,
+            target: "_blank",
+            rel: "noopener noreferrer",
+            class: "btn btn-outline btn-sm h-9 px-4" do %>
+        Docs ↗
+      <% end %>
+
+      <button type="button"
+              class="btn btn-primary btn-sm h-9 px-4"
+              data-action="click->modal#open"
+              data-modal-target="create-token-modal">
+        Generate Token
+      </button>
+    </div>
+  </div>
+
+  <% if @created_token.present? %>
+    <div role="alert" class="card bg-base-100 border border-success/50" data-controller="clipboard">
+      <div class="card-body p-4 gap-2">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <span class="text-sm font-medium">
+            <span class="badge badge-success badge-soft badge-xs mr-1.5">Created</span>
+            <%= @created_token_name.presence || "Token" %>
+          </span>
+          <button type="button"
+                  class="btn btn-xs btn-primary"
+                  data-clipboard-target="button"
+                  data-action="click->clipboard#copy">
+            Copy Token
+          </button>
+        </div>
+        <code class="block font-mono text-xs bg-base-200/70 px-3 py-2 rounded-field border border-base-300/70 w-full break-all" data-clipboard-target="source"><%= @created_token %></code>
+      </div>
+    </div>
+  <% end %>
+
+  <dialog id="create-token-modal"
+          class="modal"
+          aria-labelledby="create-token-title"
+          data-auto-open="<%= params[:open] == 'new' ? 'true' : 'false' %>">
+    <div class="modal-box max-w-md">
+      <div class="flex items-start justify-between pb-3 border-b border-base-200">
+        <h2 id="create-token-title" class="font-semibold text-lg">Generate Token</h2>
+        <form method="dialog">
+          <button class="btn btn-sm btn-circle btn-ghost" aria-label="Close modal">✕</button>
+        </form>
+      </div>
+
+      <%= form_with url: api_access_tokens_path, method: :post, class: "space-y-4 pt-4" do |f| %>
+        <div>
+          <label for="token_name" class="label text-xs font-medium text-base-content/70 pb-1">Name</label>
+          <%= f.text_field :name,
+                id: "token_name",
+                required: true,
+                maxlength: 80,
+                placeholder: "ci-readonly",
+                class: "input input-sm h-9 w-full font-mono text-xs" %>
+        </div>
+
+        <fieldset class="space-y-2">
+          <legend class="label text-xs font-medium text-base-content/70 pb-0.5">Scopes</legend>
+          <div class="flex items-center gap-4">
+            <label class="flex items-center gap-2 text-sm cursor-pointer">
+              <input type="checkbox" name="scopes[]" value="read" checked class="checkbox checkbox-sm checkbox-primary" />
+              <span class="font-mono text-xs">read</span>
+            </label>
+            <label class="flex items-center gap-2 text-sm cursor-pointer">
+              <input type="checkbox" name="scopes[]" value="write" class="checkbox checkbox-sm checkbox-warning" />
+              <span class="font-mono text-xs">write</span>
+            </label>
+          </div>
+        </fieldset>
+
+        <div>
+          <label for="token_expires_in_days" class="label text-xs font-medium text-base-content/70 pb-1">Expiration</label>
+          <%= f.select :expires_in_days,
+                [
+                  ["Never", ""],
+                  ["7 days", "7"],
+                  ["30 days", "30"],
+                  ["90 days", "90"],
+                  ["365 days", "365"]
+                ],
+                { selected: "90" },
+                id: "token_expires_in_days",
+                class: "select select-sm h-9 w-full" %>
+        </div>
+
+        <div class="modal-action pt-3 border-t border-base-200">
+          <button type="button" class="btn btn-sm btn-ghost" data-action="click->modal#close">Cancel</button>
+          <%= f.submit "Create", class: "btn btn-sm btn-primary" %>
+        </div>
+      <% end %>
+    </div>
+    <form method="dialog" class="modal-backdrop"><button>close</button></form>
+  </dialog>
+
+  <section class="card bg-base-100 border border-base-300/80 overflow-hidden">
+    <% if all_tokens.empty? %>
+      <div class="py-12 px-6 text-center space-y-3">
+        <div class="text-sm font-medium text-base-content/75">No API tokens created yet</div>
+        <button type="button"
+                class="btn btn-primary btn-sm"
+                data-action="click->modal#open"
+                data-modal-target="create-token-modal">
+          Generate Token
+        </button>
+      </div>
+    <% else %>
+      <div tabindex="0" role="region" aria-label="Personal Access Tokens" class="overflow-x-auto">
+        <table class="table">
+          <thead>
+            <tr class="text-xs font-medium text-base-content/70 border-b border-base-200">
+              <th>Name</th>
+              <th>Prefix</th>
+              <th>Scopes</th>
+              <th>Expires</th>
+              <th>Last Used</th>
+              <th>Status</th>
+              <th class="text-right">Action</th>
+            </tr>
+          </thead>
+          <tbody>
+            <% all_tokens.each_with_index do |token, idx| %>
+              <%
+                is_revoked = token["revoked_at"].present?
+                is_expired = !is_revoked && token_expired.call(token)
+                dom_suffix = token["id"].to_s.gsub(/[^a-zA-Z0-9_-]/, "")
+                dom_suffix = idx.to_s if dom_suffix.blank?
+                modal_id = "revoke-token-modal-#{dom_suffix}"
+                scopes = Array(token["scopes"])
+              %>
+              <tr class="hover:bg-base-200/30 border-b border-base-200/70 last:border-b-0">
+                <th scope="row" class="text-sm font-medium"><%= token["name"] %></th>
+                <td class="font-mono text-xs text-base-content/70"><%= token["token_prefix"] %>…</td>
+                <td>
+                  <div class="flex flex-wrap gap-1">
+                    <% scopes.each do |sc| %>
+                      <%
+                        scope_class = case sc.to_s
+                        when "admin" then "badge-error badge-soft"
+                        when "write" then "badge-warning badge-soft"
+                        else "badge-info badge-soft"
+                        end
+                      %>
+                      <span class="badge badge-xs font-mono <%= scope_class %>"><%= sc %></span>
+                    <% end %>
+                  </div>
+                </td>
+                <td class="text-xs text-base-content/70 whitespace-nowrap">
+                  <%= token["expires_at"].present? ? format_timestamp(token["expires_at"]) : "Never" %>
+                </td>
+                <td class="text-xs text-base-content/70 whitespace-nowrap">
+                  <%= token["last_used_at"].present? ? (format_relative_time(token["last_used_at"]) || format_timestamp(token["last_used_at"])) : "Never" %>
+                </td>
+                <td>
+                  <% if is_revoked %>
+                    <span class="badge badge-error badge-soft badge-sm">Revoked</span>
+                  <% elsif is_expired %>
+                    <span class="badge badge-warning badge-soft badge-sm">Expired</span>
+                  <% else %>
+                    <span class="badge badge-success badge-soft badge-sm">Active</span>
+                  <% end %>
+                </td>
+                <td class="text-right">
+                  <% unless is_revoked %>
+                    <button type="button"
+                            class="btn btn-ghost btn-xs text-error"
+                            data-action="click->modal#open"
+                            data-modal-target="<%= modal_id %>">
+                      Revoke
+                    </button>
+
+                    <dialog id="<%= modal_id %>" class="modal text-left" aria-labelledby="<%= modal_id %>-title">
+                      <div class="modal-box max-w-sm">
+                        <div class="flex items-start justify-between pb-3 border-b border-base-200">
+                          <h3 id="<%= modal_id %>-title" class="font-semibold text-base">Revoke Token</h3>
+                          <form method="dialog">
+                            <button class="btn btn-sm btn-circle btn-ghost" aria-label="Close modal">✕</button>
+                          </form>
+                        </div>
+
+                        <p class="text-sm text-base-content/80 py-4">
+                          Revoke <strong class="font-mono"><%= token["name"] %></strong>?
+                        </p>
+
+                        <div class="modal-action pt-3 border-t border-base-200">
+                          <button type="button" class="btn btn-sm btn-ghost" data-action="click->modal#close">Cancel</button>
+                          <%= button_to "Revoke",
+                                api_access_token_path(token["id"]),
+                                method: :delete,
+                                class: "btn btn-sm btn-error" %>
+                        </div>
+                      </div>
+                      <form method="dialog" class="modal-backdrop"><button>close</button></form>
+                    </dialog>
+                  <% else %>
+                    <span class="text-xs text-base-content/40">—</span>
+                  <% end %>
+                </td>
+              </tr>
+            <% end %>
+          </tbody>
+        </table>
+      </div>
+    <% end %>
+  </section>
+</div>

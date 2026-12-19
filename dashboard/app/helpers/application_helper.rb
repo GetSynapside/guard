@@ -120,6 +120,10 @@ module ApplicationHelper
   }.freeze
 
   def current_section_meta
+    if controller_name == "api_access" && action_name == "exports"
+      return { group: "Control Plane", title: "Exports", subtitle: "" }
+    end
+
     SECTION_META.fetch(controller_name, { group: "Control Plane", title: controller_name.titleize, subtitle: "" })
   end
 

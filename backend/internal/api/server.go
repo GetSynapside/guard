@@ -73,6 +73,8 @@ type Server struct {
 	store           BackendStore
 	analyticsStore  AnalyticsStore
 	alertStore      AlertManagerStore
+	tokenStore      APITokenStore
+	exportStore     ExportStore
 	alertNotifier   *alerts.Notifier
 	auth            *auth.Authenticator
 	pipeline        *ingest.Pipeline
@@ -151,35 +153,57 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/events", s.handleIngestEvents)
 	mux.HandleFunc("GET /v1/decisions", s.handleSyncDecisions)
 
-	// Admin API v1 (consumed server-side by Rails BFF Dashboard)
-	mux.HandleFunc("GET /v1/admin/overview", s.requireAdmin(s.handleAdminOverview))
-	mux.HandleFunc("GET /v1/admin/events", s.requireAdmin(s.handleAdminEvents))
-	mux.HandleFunc("GET /v1/admin/analytics/summary", s.requireAdmin(s.handleAdminAnalyticsSummary))
-	mux.HandleFunc("GET /v1/admin/analytics/attacks", s.requireAdmin(s.handleAdminAnalyticsAttacks))
-	mux.HandleFunc("GET /v1/admin/analytics/explorer", s.requireAdmin(s.handleAdminAnalyticsExplorer))
-	mux.HandleFunc("GET /v1/admin/analytics/ip/{ip}", s.requireAdmin(s.handleAdminAnalyticsIP))
-	mux.HandleFunc("GET /v1/admin/analytics/export", s.requireAdmin(s.handleAdminAnalyticsExport))
-	mux.HandleFunc("POST /v1/admin/data/purge", s.requireAdmin(s.handleAdminDataPurge))
-	mux.HandleFunc("GET /v1/admin/decisions", s.requireAdmin(s.handleAdminListDecisions))
-	mux.HandleFunc("POST /v1/admin/decisions", s.requireAdmin(s.handleAdminCreateDecision))
-	mux.HandleFunc("DELETE /v1/admin/decisions/{id}", s.requireAdmin(s.handleAdminDeleteDecision))
-	mux.HandleFunc("GET /v1/admin/rules", s.requireAdmin(s.handleAdminListRules))
-	mux.HandleFunc("POST /v1/admin/rules", s.requireAdmin(s.handleAdminCreateRule))
-	mux.HandleFunc("PATCH /v1/admin/rules/{id}", s.requireAdmin(s.handleAdminUpdateRule))
-	mux.HandleFunc("DELETE /v1/admin/rules/{id}", s.requireAdmin(s.handleAdminDeleteRule))
-	mux.HandleFunc("GET /v1/admin/allowlist", s.requireAdmin(s.handleAdminListAllowlist))
-	mux.HandleFunc("POST /v1/admin/allowlist", s.requireAdmin(s.handleAdminCreateAllowlist))
-	mux.HandleFunc("DELETE /v1/admin/allowlist/{id}", s.requireAdmin(s.handleAdminDeleteAllowlist))
-	mux.HandleFunc("GET /v1/admin/agents", s.requireAdmin(s.handleAdminListAgents))
-	mux.HandleFunc("POST /v1/admin/agents", s.requireAdmin(s.handleAdminCreateAgent))
-	mux.HandleFunc("GET /v1/admin/alerts", s.requireAdmin(s.handleAdminListAlerts))
-	mux.HandleFunc("POST /v1/admin/alerts", s.requireAdmin(s.handleAdminCreateAlert))
-	mux.HandleFunc("PATCH /v1/admin/alerts/{id}", s.requireAdmin(s.handleAdminUpdateAlert))
-	mux.HandleFunc("DELETE /v1/admin/alerts/{id}", s.requireAdmin(s.handleAdminDeleteAlert))
-	mux.HandleFunc("POST /v1/admin/alerts/{id}/test", s.requireAdmin(s.handleAdminTestAlert))
-	mux.HandleFunc("GET /v1/admin/settings/geoip", s.requireAdmin(s.handleAdminGetGeoIPSettings))
-	mux.HandleFunc("PATCH /v1/admin/settings/geoip", s.requireAdmin(s.handleAdminUpdateGeoIPSettings))
-	mux.HandleFunc("POST /v1/admin/settings/geoip/sync", s.requireAdmin(s.handleAdminSyncGeoIP))
+	// Admin API v1 (consumed by Rails BFF Dashboard or scoped Personal Access Tokens)
+	exportAuth := func(h http.HandlerFunc) http.HandlerFunc {
+		return s.requireAdminScopeWithRate("read", PATExportRateLimitPerMin, AdminBFFExportRateLimitPerMin, h)
+	}
+	mux.HandleFunc("GET /v1/admin/overview", s.requireAdminScope("read", s.handleAdminOverview))
+	mux.HandleFunc("GET /v1/admin/events", s.requireAdminScope("read", s.handleAdminEvents))
+	mux.HandleFunc("GET /v1/admin/analytics/summary", s.requireAdminScope("read", s.handleAdminAnalyticsSummary))
+	mux.HandleFunc("GET /v1/admin/analytics/attacks", s.requireAdminScope("read", s.handleAdminAnalyticsAttacks))
+	mux.HandleFunc("GET /v1/admin/analytics/explorer", s.requireAdminScope("read", s.handleAdminAnalyticsExplorer))
+	mux.HandleFunc("GET /v1/admin/analytics/ip/{ip}", s.requireAdminScope("read", s.handleAdminAnalyticsIP))
+	mux.HandleFunc("GET /v1/admin/analytics/export", exportAuth(s.handleAdminAnalyticsExport))
+	mux.HandleFunc("POST /v1/admin/data/purge", s.requireAdminScope("write", s.handleAdminDataPurge))
+	mux.HandleFunc("GET /v1/admin/decisions", s.requireAdminScope("read", s.handleAdminListDecisions))
+	mux.HandleFunc("POST /v1/admin/decisions", s.requireAdminScope("write", s.handleAdminCreateDecision))
+	mux.HandleFunc("DELETE /v1/admin/decisions/{id}", s.requireAdminScope("write", s.handleAdminDeleteDecision))
+	mux.HandleFunc("GET /v1/admin/rules", s.requireAdminScope("read", s.handleAdminListRules))
+	mux.HandleFunc("POST /v1/admin/rules", s.requireAdminScope("write", s.handleAdminCreateRule))
+	mux.HandleFunc("PATCH /v1/admin/rules/{id}", s.requireAdminScope("write", s.handleAdminUpdateRule))
+	mux.HandleFunc("DELETE /v1/admin/rules/{id}", s.requireAdminScope("write", s.handleAdminDeleteRule))
+	mux.HandleFunc("GET /v1/admin/allowlist", s.requireAdminScope("read", s.handleAdminListAllowlist))
+	mux.HandleFunc("POST /v1/admin/allowlist", s.requireAdminScope("write", s.handleAdminCreateAllowlist))
+	mux.HandleFunc("DELETE /v1/admin/allowlist/{id}", s.requireAdminScope("write", s.handleAdminDeleteAllowlist))
+	mux.HandleFunc("GET /v1/admin/agents", s.requireAdminScope("read", s.handleAdminListAgents))
+	mux.HandleFunc("POST /v1/admin/agents", s.requireAdminScope("write", s.handleAdminCreateAgent))
+	mux.HandleFunc("GET /v1/admin/alerts", s.requireAdminScope("read", s.handleAdminListAlerts))
+	mux.HandleFunc("POST /v1/admin/alerts", s.requireAdminScope("write", s.handleAdminCreateAlert))
+	mux.HandleFunc("PATCH /v1/admin/alerts/{id}", s.requireAdminScope("write", s.handleAdminUpdateAlert))
+	mux.HandleFunc("DELETE /v1/admin/alerts/{id}", s.requireAdminScope("write", s.handleAdminDeleteAlert))
+	mux.HandleFunc("POST /v1/admin/alerts/{id}/test", s.requireAdminScope("write", s.handleAdminTestAlert))
+	mux.HandleFunc("GET /v1/admin/settings/geoip", s.requireAdminScope("read", s.handleAdminGetGeoIPSettings))
+	mux.HandleFunc("PATCH /v1/admin/settings/geoip", s.requireAdminScope("write", s.handleAdminUpdateGeoIPSettings))
+	mux.HandleFunc("POST /v1/admin/settings/geoip/sync", s.requireAdminScope("write", s.handleAdminSyncGeoIP))
+
+	// Personal Access Tokens (admin scope only)
+	mux.HandleFunc("GET /v1/admin/tokens", s.requireAdminScope("admin", s.handleAdminListTokens))
+	mux.HandleFunc("POST /v1/admin/tokens", s.requireAdminScope("admin", s.handleAdminCreateToken))
+	mux.HandleFunc("DELETE /v1/admin/tokens/{id}", s.requireAdminScope("admin", s.handleAdminDeleteToken))
+
+	// Bulk ML / Analytics CSV & ZIP Exports (read scope + stricter export rate limit)
+	mux.HandleFunc("GET /v1/admin/exports/traffic.csv", exportAuth(s.handleAdminExportTrafficCSV))
+	mux.HandleFunc("GET /v1/admin/exports/traffic_ml.csv", exportAuth(s.handleAdminExportTrafficMLCSV))
+	mux.HandleFunc("GET /v1/admin/exports/decisions.csv", exportAuth(s.handleAdminExportDecisionsCSV))
+	mux.HandleFunc("GET /v1/admin/exports/rules.csv", exportAuth(s.handleAdminExportRulesCSV))
+	mux.HandleFunc("GET /v1/admin/exports/allowlist.csv", exportAuth(s.handleAdminExportAllowlistCSV))
+	mux.HandleFunc("GET /v1/admin/exports/agents.csv", exportAuth(s.handleAdminExportAgentsCSV))
+	mux.HandleFunc("GET /v1/admin/exports/alerts.csv", exportAuth(s.handleAdminExportAlertsCSV))
+	mux.HandleFunc("GET /v1/admin/exports/bundle.zip", exportAuth(s.handleAdminExportBundleZIP))
+
+	// OpenAPI 3.1.0 Spec & Documentation (read scope)
+	mux.HandleFunc("GET /v1/openapi.json", s.requireAdminScope("read", s.handleOpenAPIJSON))
+	mux.HandleFunc("GET /v1/docs", s.requireAdminScope("read", s.handleOpenAPIDocs))
 
 	return s.securityHeaders(mux)
 }
@@ -311,21 +335,8 @@ func (s *Server) handleSyncDecisions(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
-func (s *Server) requireAdmin(next http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if !s.auth.ValidateAdmin(r.Header.Get("Authorization")) {
-			writeError(w, http.StatusUnauthorized, "unauthorized")
-			return
-		}
-		next(w, r)
-	}
-}
-
 func (s *Server) tenantForAdmin(r *http.Request) string {
-	if tid := strings.TrimSpace(r.Header.Get("X-Tenant-ID")); tid != "" {
-		return tid
-	}
-	return s.defaultTenantID
+	return adminTenantID(r, s.defaultTenantID)
 }
 
 func (s *Server) handleAdminOverview(w http.ResponseWriter, r *http.Request) {
@@ -364,13 +375,69 @@ func (s *Server) handleAdminEvents(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAdminListDecisions(w http.ResponseWriter, r *http.Request) {
-	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	items, err := s.store.ListDecisions(r.Context(), s.tenantForAdmin(r), limit)
+	q := r.URL.Query()
+	limit, _ := strconv.Atoi(q.Get("limit"))
+	actionFilter := strings.ToLower(strings.TrimSpace(q.Get("action")))
+	scopeFilter := strings.ToLower(strings.TrimSpace(q.Get("scope")))
+	dryRunFilter := strings.ToLower(strings.TrimSpace(q.Get("dry_run")))
+	activeOnly := q.Get("active_only") == "true" || q.Get("active_only") == "1"
+	targetTypeFilter := strings.ToLower(strings.TrimSpace(q.Get("target_type")))
+	reasonFilter := strings.ToLower(strings.TrimSpace(q.Get("reason")))
+
+	hasFilter := actionFilter != "" || scopeFilter != "" || dryRunFilter != "" || activeOnly || targetTypeFilter != "" || reasonFilter != ""
+	fetchLimit := limit
+	if hasFilter {
+		// Store.ListDecisions caps limit at 200 (values >200 fall back to 100).
+		fetchLimit = 200
+	}
+
+	items, err := s.store.ListDecisions(r.Context(), s.tenantForAdmin(r), fetchLimit)
 	if err != nil {
 		s.logger.Error("admin list decisions failed", "err", err)
 		writeError(w, http.StatusInternalServerError, "failed to load decisions")
 		return
 	}
+
+	if hasFilter {
+		now := time.Now()
+		filtered := make([]protocol.DecisionItem, 0, len(items))
+		for _, item := range items {
+			if actionFilter != "" && !strings.EqualFold(item.Action, actionFilter) {
+				continue
+			}
+			if scopeFilter != "" && !strings.EqualFold(item.Scope, scopeFilter) {
+				continue
+			}
+			if dryRunFilter == "true" || dryRunFilter == "1" {
+				if !item.DryRun {
+					continue
+				}
+			} else if dryRunFilter == "false" || dryRunFilter == "0" {
+				if item.DryRun {
+					continue
+				}
+			}
+			if activeOnly {
+				if !strings.EqualFold(item.Action, "ban") || (item.ExpiresAt != nil && !item.ExpiresAt.After(now)) {
+					continue
+				}
+			}
+			if targetTypeFilter != "" && !strings.EqualFold(item.TargetType, targetTypeFilter) {
+				continue
+			}
+			if reasonFilter != "" && !strings.Contains(strings.ToLower(item.Reason), reasonFilter) {
+				continue
+			}
+			filtered = append(filtered, item)
+			if limit > 0 && len(filtered) >= limit {
+				break
+			}
+		}
+		items = filtered
+	} else if items == nil {
+		items = []protocol.DecisionItem{}
+	}
+
 	s.enrichDecisions(items)
 	writeJSON(w, http.StatusOK, map[string]any{"decisions": items})
 }
