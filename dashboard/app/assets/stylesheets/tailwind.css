@@ -51,10 +51,10 @@
   prefersdark: false;
   color-scheme: "light";
 
-  /* Refined high-contrast Zinc surfaces & ink (aligned with Synapside Guard brand) */
+  /* Soft, airy Zinc surfaces & ink (aligned with Synapside Guard brand) */
   --color-base-100: oklch(100% 0 0);
-  --color-base-200: oklch(95.8% 0.002 286);
-  --color-base-300: oklch(86.2% 0.004 286);
+  --color-base-200: oklch(98.5% 0.001 286);
+  --color-base-300: oklch(91.5% 0.003 286);
   --color-base-content: oklch(19.5% 0.006 286);
 
   /* Synapside Guard Emerald + WCAG AA+ semantic palette */
