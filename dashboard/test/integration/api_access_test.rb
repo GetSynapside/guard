@@ -39,6 +39,12 @@ class ApiAccessTest < ActionDispatch::IntegrationTest
     get api_access_export_path(dataset: "bundle.zip")
     assert_redirected_to new_session_path
 
+    post temporary_export_links_path, params: { dataset: "bundle.zip" }
+    assert_redirected_to new_session_path
+
+    delete temporary_export_link_path(1)
+    assert_redirected_to new_session_path
+
     post api_access_tokens_path, params: { name: "test" }
     assert_redirected_to new_session_path
 
@@ -63,8 +69,9 @@ class ApiAccessTest < ActionDispatch::IntegrationTest
     assert_match "Exports", response.body
     assert_match "bundle.zip", response.body
     assert_match "traffic_ml.csv", response.body
-    assert_match 'formaction="/api_access/exports/bundle.zip"', response.body
-    assert_match 'formaction="/api_access/exports/traffic_ml.csv"', response.body
+    assert_match 'action="/exports/links"', response.body
+    assert_match(/name="dataset"\s+value="bundle\.zip"/, response.body)
+    assert_match(/name="dataset"\s+value="traffic_ml\.csv"/, response.body)
     assert_no_match(/\sstyle=/, response.body)
     assert_no_match(/\sonclick=/, response.body)
   end
@@ -243,5 +250,168 @@ class ApiAccessTest < ActionDispatch::IntegrationTest
     client = GuardApiClient.new(base_url: "http://127.0.0.1:8090", api_key: "test")
     err = assert_raises(GuardApiClient::Error) { client.export_dataset("secrets.csv") }
     assert_equal 400, err.status
+  end
+
+  test "creates 5-minute temporary export link downloadable without login and purges on expiry" do
+    sign_in
+
+    post temporary_export_links_path, params: {
+      dataset: "bundle.zip",
+      range: "24h",
+      limit: "10000",
+      evil: "ignored"
+    }
+    assert_redirected_to exports_path
+
+    link = TemporaryExportLink.order(:id).last
+    assert_not_nil link
+    assert_equal "bundle.zip", link.dataset
+    assert_equal({ range: "24h", limit: "10000" }, link.parsed_query_params)
+    assert_in_delta 5.minutes.from_now.to_f, link.expires_at.to_f, 5.0
+
+    follow_redirect!
+    assert_response :success
+    assert_no_match "Temporary download link created. It expires in 5 minutes.", response.body
+    assert_match "guard-ml-bundle.zip", response.body
+    assert_match "Last 24h", response.body
+    assert_match "10,000 rows", response.body
+    assert_match 'aria-label="Copy direct URL"', response.body
+    assert_match 'aria-label="Copy curl command"', response.body
+    assert_match 'data-controller="countdown"', response.body
+    assert_no_match "Active Temporary Links", response.body
+    assert_no_match(/\sstyle=/, response.body)
+    assert_no_match(/\sonclick=/, response.body)
+
+    match = response.body.match(%r{/exports/download/([A-Za-z0-9_-]{32,128})})
+    assert_not_nil match, "Expected temporary download URL in exports page"
+    raw_token = match[1]
+
+    # Raw token must never be stored in the database
+    assert_not_equal raw_token, link.token_digest
+    assert_equal Digest::SHA256.hexdigest(raw_token), link.token_digest
+
+    # On reload (no one-time card), Active Temporary Links appears above Full Bundle
+    get exports_path
+    assert_response :success
+    active_pos = response.body.index("Active Temporary Links")
+    bundle_pos = response.body.index("Full Bundle")
+    assert_not_nil active_pos
+    assert_not_nil bundle_pos
+    assert_operator active_pos, :<, bundle_pos
+    assert_match 'form="exports-form"', response.body
+
+    # Creating a second link shows the new card + "Other Active Temporary Links" above Full Bundle
+    post temporary_export_links_path, params: { dataset: "traffic_ml.csv", range: "7d", limit: "100000" }
+    follow_redirect!
+    assert_response :success
+    other_pos = response.body.index("Other Active Temporary Links")
+    bundle_pos = response.body.index("Full Bundle")
+    assert_not_nil other_pos
+    assert_not_nil bundle_pos
+    assert_operator other_pos, :<, bundle_pos
+    assert_no_match "traffic_ml.csv (traffic_ml.csv)", response.body
+
+    # Sign out and download unauthenticated with a curl User-Agent
+    delete session_path
+    assert_redirected_to new_session_path
+
+    calls = []
+    fake_client = Object.new
+    fake_client.define_singleton_method(:export_dataset) do |dataset, params = {}|
+      calls << [ dataset, params ]
+      [ "PK\x03\x04TEMPZIP", "application/zip", 'attachment; filename="guard-ml-bundle.zip"' ]
+    end
+
+    with_fake_client(fake_client) do
+      get temporary_export_download_path(token: raw_token),
+          params: { range: "all", limit: "500000" },
+          headers: { "User-Agent" => "curl/8.5.0" }
+      assert_response :success
+      assert_equal "PK\x03\x04TEMPZIP", response.body
+      assert_equal "application/zip", response.headers["Content-Type"]
+      assert_includes response.headers["Content-Disposition"], 'attachment; filename="guard-ml-bundle.zip"'
+      assert_equal "no-store", response.headers["Cache-Control"]
+      assert_equal "no-referrer", response.headers["Referrer-Policy"]
+      assert_equal "noindex, nofollow", response.headers["X-Robots-Tag"]
+      assert_equal "nosniff", response.headers["X-Content-Type-Options"]
+      # Query params come strictly from the saved record, not the caller
+      assert_equal [ [ "bundle.zip", { range: "24h", limit: "10000" } ] ], calls
+
+      # Still downloadable again within the 5-minute TTL
+      get temporary_export_download_path(token: raw_token),
+          headers: { "User-Agent" => "curl/8.5.0" }
+      assert_response :success
+      assert_equal 2, link.reload.download_count
+      assert_not_nil link.last_downloaded_at
+    end
+
+    # After 5 minutes the link is invalidated and removed from DB
+    travel 5.minutes + 1.second do
+      get temporary_export_download_path(token: raw_token),
+          headers: { "User-Agent" => "curl/8.5.0" }
+      assert_response :not_found
+      assert_equal "no-store", response.headers["Cache-Control"]
+      assert_equal "no-referrer", response.headers["Referrer-Policy"]
+      assert_nil TemporaryExportLink.find_by(id: link.id)
+    end
+  end
+
+  test "handles invalid tokens, revocation, ownership, and invalid datasets" do
+    # Malformed or unknown tokens fail closed with 404
+    get "/exports/download/short"
+    assert_response :not_found
+
+    get temporary_export_download_path(token: "a" * 43)
+    assert_response :not_found
+
+    # Invalid dataset on create does not persist a link
+    sign_in
+    assert_no_difference -> { TemporaryExportLink.count } do
+      post temporary_export_links_path, params: { dataset: "secrets.csv" }
+    end
+    assert_redirected_to exports_path
+
+    # User cannot revoke another user's link
+    other_user = User.create!(
+      email_address: "other@synapside.local",
+      password: "AnotherStrongPassword!456",
+      password_confirmation: "AnotherStrongPassword!456"
+    )
+    other_link, other_token = TemporaryExportLink.issue!(user: other_user, dataset: "rules.csv")
+
+    delete temporary_export_link_path(other_link)
+    assert_redirected_to exports_path
+    assert_not_nil TemporaryExportLink.find_by(id: other_link.id)
+
+    # Deleting owner invalidates/removes their links
+    other_user.destroy!
+    assert_nil TemporaryExportLink.find_by(id: other_link.id)
+    get temporary_export_download_path(token: other_token)
+    assert_response :not_found
+
+    # Owner can revoke their own link immediately
+    own_link, own_token = TemporaryExportLink.issue!(user: @user, dataset: "decisions.csv")
+    delete temporary_export_link_path(own_link)
+    assert_redirected_to exports_path
+    assert_nil TemporaryExportLink.find_by(id: own_link.id)
+    get temporary_export_download_path(token: own_token)
+    assert_response :not_found
+  end
+
+  test "returns plain text error when backend fails during temporary export download" do
+    link, raw_token = TemporaryExportLink.issue!(user: @user, dataset: "traffic.csv")
+
+    fake_client = Object.new
+    fake_client.define_singleton_method(:export_dataset) do |_dataset, _params = {}|
+      raise GuardApiClient::Error.new("Backend offline", status: 503)
+    end
+
+    with_fake_client(fake_client) do
+      get temporary_export_download_path(token: raw_token),
+          headers: { "User-Agent" => "curl/8.5.0" }
+      assert_response :service_unavailable
+      assert_equal "no-store", response.headers["Cache-Control"]
+      assert_equal 0, link.reload.download_count
+    end
   end
 end

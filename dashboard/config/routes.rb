@@ -33,4 +33,7 @@ Rails.application.routes.draw do
   get "api_access/openapi.json", to: "api_access#openapi_json", as: :api_access_openapi_json
   get "api_access/exports/:dataset", to: "api_access#export", as: :api_access_export, constraints: { dataset: /[a-z_]+\.(csv|zip)/ }
   get "exports", to: "api_access#exports", as: :exports
+  post "exports/links", to: "api_access#create_export_link", as: :temporary_export_links
+  delete "exports/links/:id", to: "api_access#revoke_export_link", as: :temporary_export_link
+  get "exports/download/:token", to: "api_access#download_temporary_export", as: :temporary_export_download, constraints: { token: /[A-Za-z0-9_-]{32,128}/ }
 end

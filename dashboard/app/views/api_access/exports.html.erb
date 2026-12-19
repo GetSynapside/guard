@@ -10,21 +10,48 @@
     { dataset: "agents.csv",     label: "Agents",         desc: "Registered edge nodes (keys redacted)" },
     { dataset: "alerts.csv",     label: "Alerts",         desc: "Alert channels (secrets redacted)" }
   ]
+  all_active_links = Array(@active_export_links)
+  created_link_id = @created_export_link&.dig(:id)
+  listed_active_links = if created_link_id.present?
+    all_active_links.reject { |l| l.id == created_link_id }
+  else
+    all_active_links
+  end
+  range_labels = { "24h" => "Last 24h", "7d" => "Last 7d", "30d" => "Last 30d", "all" => "All (365d)" }
+
+  format_export_params = lambda do |raw_params|
+    h = raw_params.is_a?(Hash) ? raw_params.transform_keys(&:to_s) : {}
+    parts = []
+    parts << (range_labels[h["range"]] || h["range"]) if h["range"].present?
+    if h["limit"].present?
+      n = h["limit"].to_i
+      parts << (n > 0 ? "#{number_with_delimiter(n)} rows" : h["limit"])
+    end
+    h.except("range", "limit").each do |k, v|
+      parts << "#{k}=#{v}" if v.present?
+    end
+    parts.any? ? parts.join(" · ") : "Default filters"
+  end
 %>
 
-<form method="get" action="<%= api_access_export_path(dataset: "bundle.zip") %>" data-turbo="false" class="space-y-6">
+<div class="space-y-6">
   <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-    <h1 class="text-2xl font-semibold tracking-tight">Exports</h1>
+    <div>
+      <h1 class="text-2xl font-semibold tracking-tight">Exports</h1>
+      <p class="text-xs text-base-content/60 mt-0.5">
+        Generates a unique 5-minute link for browser or server download (no login required).
+      </p>
+    </div>
 
     <div class="flex items-center gap-2">
-      <select id="export_range" name="range" aria-label="Time window" class="select select-sm h-9 w-36">
+      <select id="export_range" name="range" form="exports-form" aria-label="Time window" class="select select-sm h-9 w-36">
         <option value="24h">Last 24h</option>
         <option value="7d" selected>Last 7d</option>
         <option value="30d">Last 30d</option>
         <option value="all">All (365d)</option>
       </select>
 
-      <select id="export_limit" name="limit" aria-label="Row limit" class="select select-sm h-9 w-36 tabular-nums">
+      <select id="export_limit" name="limit" form="exports-form" aria-label="Row limit" class="select select-sm h-9 w-36 tabular-nums">
         <option value="10000">10,000 rows</option>
         <option value="50000">50,000 rows</option>
         <option value="100000" selected>100,000 rows</option>
@@ -33,87 +60,227 @@
     </div>
   </div>
 
-  <!-- Full Bundle -->
-  <section class="card bg-base-100 border border-base-300/80 overflow-hidden">
-    <div tabindex="0" role="region" aria-label="Full bundle export" class="overflow-x-auto">
-      <table class="table table-fixed w-full">
-        <colgroup>
-          <col class="w-[40%]">
-          <col class="w-[25%]">
-          <col class="w-[18%]">
-          <col class="w-[17%]">
-        </colgroup>
-        <thead>
-          <tr class="text-xs font-medium text-base-content/70 border-b border-base-200">
-            <th>Dataset</th>
-            <th>File</th>
-            <th>Format</th>
-            <th class="text-right">Action</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr class="hover:bg-base-200/30">
-            <th scope="row">
-              <div class="text-sm font-semibold">Full Bundle</div>
-              <div class="text-xs font-normal text-base-content/60">All 7 CSV tables plus metadata.json</div>
-            </th>
-            <td class="font-mono text-xs text-base-content/70">bundle.zip</td>
-            <td>
-              <span class="badge badge-xs badge-primary font-mono">ZIP</span>
-            </td>
-            <td class="text-right">
-              <button type="submit"
-                      formaction="<%= api_access_export_path(dataset: "bundle.zip") %>"
-                      class="btn btn-primary btn-xs h-7 px-3">
-                Download
-              </button>
-            </td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-  </section>
+  <% if @created_export_link.present? %>
+    <%
+      link_url = @created_export_link[:url].to_s
+      link_filename = @created_export_link[:filename].to_s
+      link_dataset = @created_export_link[:dataset].to_s
+      link_expires_at = @created_export_link[:expires_at]
+      link_params_label = format_export_params.call(@created_export_link[:params])
+      sh_url = link_url.gsub("'", "'\\\\''")
+      sh_file = link_filename.gsub("'", "'\\\\''")
+      curl_command = "curl -fL '#{sh_url}' -o '#{sh_file}'"
+    %>
+    <section role="status"
+             aria-label="Temporary download link created"
+             class="card bg-base-100 border border-base-300 shadow-sm overflow-hidden"
+             data-controller="countdown"
+             data-countdown-expires-at-value="<%= link_expires_at.utc.iso8601 %>">
+      <div class="px-4 py-3 border-b border-base-200 flex flex-wrap items-center justify-between gap-3">
+        <div class="flex flex-wrap items-center gap-x-2.5 gap-y-1 min-w-0">
+          <span class="status status-success shrink-0" aria-hidden="true"></span>
+          <span class="font-mono text-sm font-semibold text-base-content truncate"><%= link_filename %></span>
+          <% if link_dataset != link_filename %>
+            <span class="font-mono text-xs text-base-content/50">(<%= link_dataset %>)</span>
+          <% end %>
+          <span class="text-xs text-base-content/55 hidden sm:inline">&middot; <%= link_params_label %></span>
+          <span class="badge badge-success badge-soft badge-xs font-mono tabular-nums"
+                data-countdown-target="badge">5:00 left</span>
+        </div>
 
-  <!-- Individual CSVs -->
-  <section class="card bg-base-100 border border-base-300/80 overflow-hidden">
-    <div tabindex="0" role="region" aria-label="Individual CSV exports" class="overflow-x-auto">
-      <table class="table table-fixed w-full">
-        <colgroup>
-          <col class="w-[40%]">
-          <col class="w-[25%]">
-          <col class="w-[18%]">
-          <col class="w-[17%]">
-        </colgroup>
-        <thead>
-          <tr class="text-xs font-medium text-base-content/70 border-b border-base-200">
-            <th>Dataset</th>
-            <th>File</th>
-            <th>Format</th>
-            <th class="text-right">Action</th>
-          </tr>
-        </thead>
-        <tbody>
-          <% datasets.each do |ds| %>
-            <tr class="hover:bg-base-200/30 border-b border-base-200/70 last:border-b-0">
+        <div class="flex items-center gap-1.5 shrink-0">
+          <a href="<%= link_url %>"
+             rel="noreferrer"
+             data-countdown-target="download"
+             class="btn btn-primary btn-xs h-7 px-3 gap-1.5">
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="w-3.5 h-3.5 shrink-0" aria-hidden="true">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2" />
+            </svg>
+            <span>Download</span>
+          </a>
+          <% if created_link_id.present? %>
+            <%= button_to "Revoke",
+                  temporary_export_link_path(created_link_id),
+                  method: :delete,
+                  class: "btn btn-ghost btn-xs h-7 px-2 text-base-content/55 hover:text-error hover:bg-error/10" %>
+          <% end %>
+        </div>
+      </div>
+
+      <div class="p-4 space-y-2">
+        <div class="flex items-stretch rounded-field border border-base-300 bg-base-200/50 overflow-hidden" data-controller="clipboard">
+          <span class="flex items-center px-3 text-[11px] font-medium uppercase tracking-wider text-base-content/55 border-r border-base-300 bg-base-200/70 w-14 shrink-0 select-none">URL</span>
+          <code class="flex-1 min-w-0 px-3 py-2 font-mono text-xs text-base-content/90 overflow-x-auto whitespace-nowrap" data-clipboard-target="source"><%= link_url %></code>
+          <button type="button"
+                  class="btn btn-ghost btn-xs h-auto min-h-0 px-3 rounded-none border-l border-base-300 text-base-content/75 hover:text-base-content shrink-0 font-medium"
+                  aria-label="Copy direct URL"
+                  data-clipboard-target="button"
+                  data-action="click->clipboard#copy">Copy</button>
+        </div>
+
+        <div class="flex items-stretch rounded-field border border-base-300 bg-base-200/50 overflow-hidden" data-controller="clipboard">
+          <span class="flex items-center px-3 text-[11px] font-medium text-base-content/55 border-r border-base-300 bg-base-200/70 w-14 shrink-0 select-none font-mono">curl</span>
+          <code class="flex-1 min-w-0 px-3 py-2 font-mono text-xs text-base-content/90 overflow-x-auto whitespace-nowrap" data-clipboard-target="source"><%= curl_command %></code>
+          <button type="button"
+                  class="btn btn-ghost btn-xs h-auto min-h-0 px-3 rounded-none border-l border-base-300 text-base-content/75 hover:text-base-content shrink-0 font-medium"
+                  aria-label="Copy curl command"
+                  data-clipboard-target="button"
+                  data-action="click->clipboard#copy">Copy</button>
+        </div>
+
+        <p class="text-xs text-base-content/55 pt-0.5">
+          No login required &middot; Full link shown once &middot; Expires at
+          <time datetime="<%= link_expires_at.utc.iso8601 %>"
+                title="<%= link_expires_at.utc.strftime("%Y-%m-%d %H:%M:%S UTC") %>"
+                class="font-mono"><%= link_expires_at.utc.strftime("%H:%M:%S UTC") %></time>
+        </p>
+      </div>
+    </section>
+  <% end %>
+
+  <% if listed_active_links.any? %>
+    <section class="card bg-base-100 border border-base-300 shadow-sm overflow-hidden"
+             aria-label="<%= created_link_id.present? ? 'Other Active Temporary Links' : 'Active Temporary Links' %>">
+      <div class="px-4 py-3 border-b border-base-200 flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2">
+          <span class="status status-success shrink-0" aria-hidden="true"></span>
+          <h2 class="text-sm font-semibold">
+            <%= created_link_id.present? ? "Other Active Temporary Links" : "Active Temporary Links" %>
+          </h2>
+          <span class="badge badge-xs badge-ghost font-mono tabular-nums"><%= listed_active_links.size %></span>
+        </div>
+        <span class="text-xs text-base-content/55">Auto-removed after 5 minutes</span>
+      </div>
+      <div tabindex="0" role="region" aria-label="Active temporary download links" class="overflow-x-auto">
+        <table class="table table-fixed w-full">
+          <colgroup>
+            <col class="w-[26%]">
+            <col class="w-[30%]">
+            <col class="w-[12%]">
+            <col class="w-[18%]">
+            <col class="w-[14%]">
+          </colgroup>
+          <thead>
+            <tr class="text-xs font-medium text-base-content/70 border-b border-base-200">
+              <th>Dataset</th>
+              <th>Filters</th>
+              <th>Downloads</th>
+              <th>Expires</th>
+              <th class="text-right">Action</th>
+            </tr>
+          </thead>
+          <tbody>
+            <% listed_active_links.each do |link| %>
+              <tr class="hover:bg-base-200/30 border-b border-base-200/70 last:border-b-0">
+                <th scope="row" class="font-mono text-xs font-medium truncate"><%= link.dataset %></th>
+                <td class="text-xs text-base-content/70 truncate"><%= format_export_params.call(link.parsed_query_params) %></td>
+                <td class="text-xs tabular-nums text-base-content/70"><%= link.download_count %></td>
+                <td class="whitespace-nowrap">
+                  <span class="badge badge-success badge-soft badge-xs font-mono tabular-nums"
+                        data-controller="countdown"
+                        data-countdown-expires-at-value="<%= link.expires_at.utc.iso8601 %>">
+                    <%= link.expires_at.utc.strftime("%H:%M:%S UTC") %>
+                  </span>
+                </td>
+                <td class="text-right">
+                  <%= button_to "Revoke",
+                        temporary_export_link_path(link),
+                        method: :delete,
+                        class: "btn btn-ghost btn-xs h-7 px-2 text-base-content/55 hover:text-error hover:bg-error/10" %>
+                </td>
+              </tr>
+            <% end %>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  <% end %>
+
+  <%= form_with url: temporary_export_links_path, method: :post, id: "exports-form", data: { turbo: false }, class: "space-y-6" do %>
+    <!-- Full Bundle -->
+    <section class="card bg-base-100 border border-base-300/80 overflow-hidden">
+      <div tabindex="0" role="region" aria-label="Full bundle export" class="overflow-x-auto">
+        <table class="table table-fixed w-full">
+          <colgroup>
+            <col class="w-[40%]">
+            <col class="w-[25%]">
+            <col class="w-[18%]">
+            <col class="w-[17%]">
+          </colgroup>
+          <thead>
+            <tr class="text-xs font-medium text-base-content/70 border-b border-base-200">
+              <th>Dataset</th>
+              <th>File</th>
+              <th>Format</th>
+              <th class="text-right">Action</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr class="hover:bg-base-200/30">
               <th scope="row">
-                <div class="text-sm font-medium"><%= ds[:label] %></div>
-                <div class="text-xs font-normal text-base-content/60"><%= ds[:desc] %></div>
+                <div class="text-sm font-semibold">Full Bundle</div>
+                <div class="text-xs font-normal text-base-content/60">All 7 CSV tables plus metadata.json</div>
               </th>
-              <td class="font-mono text-xs text-base-content/70"><%= ds[:dataset] %></td>
+              <td class="font-mono text-xs text-base-content/70">bundle.zip</td>
               <td>
-                <span class="badge badge-xs badge-ghost font-mono">CSV</span>
+                <span class="badge badge-xs badge-primary font-mono">ZIP</span>
               </td>
               <td class="text-right">
                 <button type="submit"
-                        formaction="<%= api_access_export_path(dataset: ds[:dataset]) %>"
-                        class="btn btn-outline btn-xs h-7 px-3">
+                        name="dataset"
+                        value="bundle.zip"
+                        class="btn btn-primary btn-xs h-7 px-3">
                   Download
                 </button>
               </td>
             </tr>
-          <% end %>
-        </tbody>
-      </table>
-    </div>
-  </section>
-</form>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Individual CSVs -->
+    <section class="card bg-base-100 border border-base-300/80 overflow-hidden">
+      <div tabindex="0" role="region" aria-label="Individual CSV exports" class="overflow-x-auto">
+        <table class="table table-fixed w-full">
+          <colgroup>
+            <col class="w-[40%]">
+            <col class="w-[25%]">
+            <col class="w-[18%]">
+            <col class="w-[17%]">
+          </colgroup>
+          <thead>
+            <tr class="text-xs font-medium text-base-content/70 border-b border-base-200">
+              <th>Dataset</th>
+              <th>File</th>
+              <th>Format</th>
+              <th class="text-right">Action</th>
+            </tr>
+          </thead>
+          <tbody>
+            <% datasets.each do |ds| %>
+              <tr class="hover:bg-base-200/30 border-b border-base-200/70 last:border-b-0">
+                <th scope="row">
+                  <div class="text-sm font-medium"><%= ds[:label] %></div>
+                  <div class="text-xs font-normal text-base-content/60"><%= ds[:desc] %></div>
+                </th>
+                <td class="font-mono text-xs text-base-content/70"><%= ds[:dataset] %></td>
+                <td>
+                  <span class="badge badge-xs badge-ghost font-mono">CSV</span>
+                </td>
+                <td class="text-right">
+                  <button type="submit"
+                          name="dataset"
+                          value="<%= ds[:dataset] %>"
+                          class="btn btn-outline btn-xs h-7 px-3">
+                    Download
+                  </button>
+                </td>
+              </tr>
+            <% end %>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  <% end %>
+</div>

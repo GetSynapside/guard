@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_29_023929) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_19_192600) do
   create_table "sessions", force: :cascade do |t|
     t.integer "user_id", null: false
     t.string "ip_address"
@@ -18,6 +18,21 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_29_023929) do
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.index ["user_id"], name: "index_sessions_on_user_id"
+  end
+
+  create_table "temporary_export_links", force: :cascade do |t|
+    t.integer "user_id", null: false
+    t.string "token_digest", null: false
+    t.string "dataset", null: false
+    t.text "query_params", default: "{}", null: false
+    t.datetime "expires_at", null: false
+    t.integer "download_count", default: 0, null: false
+    t.datetime "last_downloaded_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["expires_at"], name: "index_temporary_export_links_on_expires_at"
+    t.index ["token_digest"], name: "index_temporary_export_links_on_token_digest", unique: true
+    t.index ["user_id"], name: "index_temporary_export_links_on_user_id"
   end
 
   create_table "users", force: :cascade do |t|
@@ -29,4 +44,5 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_29_023929) do
   end
 
   add_foreign_key "sessions", "users"
+  add_foreign_key "temporary_export_links", "users", on_delete: :cascade
 end
