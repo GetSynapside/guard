@@ -1,4 +1,4 @@
-.PHONY: init-env up down logs test test-plugin test-backend test-dashboard dashboard simulate-attack
+.PHONY: init-env up up-infra down logs test test-plugin test-backend test-dashboard dashboard simulate-attack
 
 RBENV_PATH := $(HOME)/.rbenv/shims:$(HOME)/.rbenv/bin:$(PATH)
 
@@ -18,6 +18,9 @@ init-env:
 
 up: init-env
 	docker compose up -d --build
+
+up-infra: init-env
+	docker compose up -d --build postgres backend traefik whoami
 
 down:
 	docker compose down
