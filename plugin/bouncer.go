@@ -8,6 +8,12 @@ import (
 	"time"
 )
 
+const (
+	collapsedBlockedPath     = "/<blocked>"
+	collapsedProbePath       = "/<probe>"
+	collapsedRateLimitedPath = "/<rate-limited>"
+)
+
 // Config holds the Traefik plugin configuration.
 type Config struct {
 	BackendURL        string   `json:"backendURL,omitempty"`
@@ -126,7 +132,7 @@ func (b *Bouncer) ServeHTTP(rw http.ResponseWriter, req *http.Request) {
 			IP:      ipStr,
 			Host:    host,
 			Method:  req.Method,
-			Path:    req.URL.Path,
+			Path:    collapsedBlockedPath,
 			UA:      req.UserAgent(),
 			Status:  rule.StatusCode,
 			DurMs:   time.Since(start).Milliseconds(),
@@ -148,7 +154,7 @@ func (b *Bouncer) ServeHTTP(rw http.ResponseWriter, req *http.Request) {
 				IP:       ipStr,
 				Host:     host,
 				Method:   req.Method,
-				Path:     req.URL.Path,
+				Path:     collapsedProbePath,
 				UA:       req.UserAgent(),
 				Status:   http.StatusForbidden,
 				DurMs:    time.Since(start).Milliseconds(),
@@ -176,7 +182,7 @@ func (b *Bouncer) ServeHTTP(rw http.ResponseWriter, req *http.Request) {
 					IP:       ip.String(),
 					Host:     host,
 					Method:   req.Method,
-					Path:     req.URL.Path,
+					Path:     collapsedRateLimitedPath,
 					UA:       req.UserAgent(),
 					Status:   http.StatusTooManyRequests,
 					DurMs:    time.Since(start).Milliseconds(),
