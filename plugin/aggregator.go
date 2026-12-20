@@ -5,8 +5,11 @@ import (
 )
 
 const (
-	maxPathLen = 256
-	maxUALen   = 256
+	maxPathLen                  = 256
+	maxUALen                    = 256
+	defaultMaxKeysPerIP         = 64
+	defaultMaxOverflowKeysPerIP = 16
+	overflowPath                = "/<overflow>"
 )
 
 // RawEvent is pushed from ServeHTTP into the non-blocking telemetry channel.
@@ -41,9 +44,12 @@ type aggValue struct {
 // WindowAggregator rolls up identical events within a short window to prevent
 // DDoS amplification and enforces LGPD privacy sanitization.
 type WindowAggregator struct {
-	maxKeys int
-	buckets map[aggKey]*aggValue
-	dropped uint64
+	maxKeys              int
+	maxKeysPerIP         int
+	maxOverflowKeysPerIP int
+	buckets              map[aggKey]*aggValue
+	ipCounts             map[string]int
+	dropped              uint64
 }
 
 func NewWindowAggregator(maxKeys int) *WindowAggregator {
@@ -51,8 +57,11 @@ func NewWindowAggregator(maxKeys int) *WindowAggregator {
 		maxKeys = 5000
 	}
 	return &WindowAggregator{
-		maxKeys: maxKeys,
-		buckets: make(map[aggKey]*aggValue, 256),
+		maxKeys:              maxKeys,
+		maxKeysPerIP:         defaultMaxKeysPerIP,
+		maxOverflowKeysPerIP: defaultMaxOverflowKeysPerIP,
+		buckets:              make(map[aggKey]*aggValue, 256),
+		ipCounts:             make(map[string]int, 64),
 	}
 }
 
@@ -96,6 +105,20 @@ func (a *WindowAggregator) Add(ev RawEvent) {
 		return
 	}
 
+	ipCount := a.ipCounts[ev.IP]
+	if a.maxKeysPerIP > 0 && ipCount >= a.maxKeysPerIP {
+		key.Path = overflowPath
+		if existing, ok := a.buckets[key]; ok {
+			existing.Count++
+			existing.TotalDurMs += ev.DurMs
+			return
+		}
+		if ipCount >= a.maxKeysPerIP+a.maxOverflowKeysPerIP {
+			a.dropped++
+			return
+		}
+	}
+
 	if len(a.buckets) >= a.maxKeys {
 		a.dropped++
 		return
@@ -106,6 +129,7 @@ func (a *WindowAggregator) Add(ev RawEvent) {
 		Count:      1,
 		TotalDurMs: ev.DurMs,
 	}
+	a.ipCounts[ev.IP] = ipCount + 1
 }
 
 // Flush drains the current aggregation window into a slice of AggregatedEvent
@@ -139,6 +163,7 @@ func (a *WindowAggregator) Flush() ([]AggregatedEvent, uint64) {
 
 	dropped := a.dropped
 	a.buckets = make(map[aggKey]*aggValue, 256)
+	a.ipCounts = make(map[string]int, 64)
 	a.dropped = 0
 	return out, dropped
 }

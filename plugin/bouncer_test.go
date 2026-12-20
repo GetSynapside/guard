@@ -792,3 +792,333 @@ func TestScopedPolicyExcludeFallsBackToGlobalAndZeroGlobalLimitStillEnforcesScop
 		t.Fatal("second scoped request should trip even with global limit == 0")
 	}
 }
+
+func TestWindowAggregatorPerIPCardinalityCapAndOverflow(t *testing.T) {
+	agg := NewWindowAggregator(5000)
+
+	// Flood 200 unique 200-OK paths and 50 unique 404 paths from one IP.
+	for i := 1; i <= 200; i++ {
+		agg.Add(RawEvent{
+			IP:     "198.51.100.10",
+			Host:   "app.local",
+			Method: http.MethodGet,
+			Path:   fmt.Sprintf("/ok-%04d", i),
+			Status: http.StatusOK,
+			DurMs:  10,
+		})
+	}
+	for i := 1; i <= 50; i++ {
+		agg.Add(RawEvent{
+			IP:       "198.51.100.10",
+			Host:     "app.local",
+			Method:   http.MethodGet,
+			Path:     fmt.Sprintf("/missing-%04d", i),
+			Status:   http.StatusNotFound,
+			DurMs:    5,
+			RuleHint: "404_burst",
+		})
+	}
+
+	// Empty-string IP (when IP extraction fails) must also be capped by the same per-IP limit.
+	for i := 1; i <= 120; i++ {
+		agg.Add(RawEvent{
+			IP:     "",
+			Host:   "app.local",
+			Method: http.MethodGet,
+			Path:   fmt.Sprintf("/noip-%04d", i),
+			Status: http.StatusOK,
+			DurMs:  2,
+		})
+	}
+
+	// Second IP must still record its exact path without being dropped.
+	agg.Add(RawEvent{
+		IP:     "198.51.100.20",
+		Host:   "app.local",
+		Method: http.MethodGet,
+		Path:   "/canary-victim",
+		Status: http.StatusOK,
+		DurMs:  3,
+	})
+
+	events, dropped := agg.Flush()
+	if dropped != 0 {
+		t.Fatalf("expected 0 dropped, got %d", dropped)
+	}
+
+	var (
+		attackerBuckets int
+		attackerOK      int
+		attacker404     int
+		emptyIPBuckets  int
+		emptyIPTotal    int
+		foundVictim     bool
+	)
+	for _, ev := range events {
+		switch ev.IP {
+		case "198.51.100.10":
+			attackerBuckets++
+			if ev.Status == http.StatusOK {
+				attackerOK += ev.Count
+			}
+			if ev.Status == http.StatusNotFound && ev.RuleHint == "404_burst" {
+				if ev.Path != overflowPath {
+					t.Fatalf("expected 404 events after cap to fold into %q, got %q", overflowPath, ev.Path)
+				}
+				attacker404 += ev.Count
+			}
+		case "":
+			emptyIPBuckets++
+			emptyIPTotal += ev.Count
+		case "198.51.100.20":
+			if ev.Path == "/canary-victim" && ev.Count == 1 {
+				foundVictim = true
+			}
+		}
+	}
+
+	if attackerBuckets != defaultMaxKeysPerIP+2 {
+		t.Fatalf("expected %d buckets for attacker (64 exact + 2 overflow), got %d", defaultMaxKeysPerIP+2, attackerBuckets)
+	}
+	if attackerOK != 200 || attacker404 != 50 {
+		t.Fatalf("expected attacker counts ok=200 404=50, got ok=%d 404=%d", attackerOK, attacker404)
+	}
+	if emptyIPBuckets != defaultMaxKeysPerIP+1 || emptyIPTotal != 120 {
+		t.Fatalf("expected empty IP capped at %d buckets with total=120, got buckets=%d total=%d", defaultMaxKeysPerIP+1, emptyIPBuckets, emptyIPTotal)
+	}
+	if !foundVictim {
+		t.Fatalf("expected victim event /canary-victim to be preserved")
+	}
+
+	// Verify Flush() reset per-IP counts: next window keeps exact path for the same IP.
+	agg.Add(RawEvent{
+		IP:     "198.51.100.10",
+		Host:   "app.local",
+		Method: http.MethodGet,
+		Path:   "/fresh-window",
+		Status: http.StatusOK,
+	})
+	nextEvents, nextDropped := agg.Flush()
+	if nextDropped != 0 || len(nextEvents) != 1 || nextEvents[0].Path != "/fresh-window" {
+		t.Fatalf("expected fresh window to keep exact path, got events=%+v dropped=%d", nextEvents, nextDropped)
+	}
+
+	// Verify multi-host flood from a single IP cannot exhaust global maxKeys.
+	smallAgg := NewWindowAggregator(200)
+	for i := 1; i <= 500; i++ {
+		smallAgg.Add(RawEvent{
+			IP:     "198.51.100.30",
+			Host:   fmt.Sprintf("host-%04d.local", i),
+			Method: http.MethodGet,
+			Path:   "/index",
+			Status: http.StatusOK,
+		})
+	}
+	smallAgg.Add(RawEvent{
+		IP:     "198.51.100.20",
+		Host:   "app.local",
+		Method: http.MethodGet,
+		Path:   "/canary-victim",
+		Status: http.StatusOK,
+	})
+	smallEvents, smallDropped := smallAgg.Flush()
+	if smallDropped == 0 {
+		t.Fatalf("expected excess distinct-host overflow buckets from single IP to be dropped")
+	}
+	victimOK := false
+	for _, ev := range smallEvents {
+		if ev.IP == "198.51.100.20" && ev.Path == "/canary-victim" {
+			victimOK = true
+		}
+	}
+	if !victimOK {
+		t.Fatalf("expected victim event to survive single-IP multi-host flood")
+	}
+}
+
+func TestBouncerFloodDoesNotDropOtherIPTelemetryAndCollapsesBlockedPaths(t *testing.T) {
+	var (
+		mu       sync.Mutex
+		received []EventBatch
+	)
+
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/decisions":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(DecisionsResponse{
+				NextCursor: 1,
+				Reset:      true,
+				ServerTime: time.Now().Unix(),
+				Changes: []DecisionChange{
+					{
+						Rev:        1,
+						Action:     "ban",
+						TargetType: "ip",
+						Target:     "203.0.113.90",
+						StatusCode: http.StatusForbidden,
+						ExpiresAt:  time.Now().Unix() + 600,
+					},
+				},
+			})
+		case "/v1/events":
+			gz, err := gzip.NewReader(r.Body)
+			if err != nil {
+				http.Error(w, "bad gzip", http.StatusBadRequest)
+				return
+			}
+			defer gz.Close()
+			var batch EventBatch
+			if err := json.NewDecoder(gz).Decode(&batch); err != nil {
+				http.Error(w, "bad json", http.StatusBadRequest)
+				return
+			}
+			mu.Lock()
+			received = append(received, batch)
+			mu.Unlock()
+			w.WriteHeader(http.StatusAccepted)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer backend.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	upstream := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+
+	cfg := CreateConfig()
+	cfg.BackendURL = backend.URL
+	cfg.APIKey = "test-key"
+	cfg.AgentID = "cardinality-agent"
+	cfg.SyncInterval = "50ms"
+	cfg.FlushInterval = "250ms"
+
+	handler, err := New(ctx, upstream, cfg, "cardinality-test")
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	// Wait for initial decision sync so 203.0.113.90 is banned.
+	time.Sleep(120 * time.Millisecond)
+
+	// 1. Banned IP sends 10 unique paths -> must collapse to /<blocked>.
+	for i := 1; i <= 10; i++ {
+		req := httptest.NewRequest(http.MethodGet, fmt.Sprintf("http://app.local/banned-%03d", i), nil)
+		req.RemoteAddr = "203.0.113.90:12345"
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("expected 403 for banned IP, got %d", rec.Code)
+		}
+	}
+
+	// 2. Probe IP sends multiple unique probe paths -> must collapse to /<probe>.
+	probePaths := []string{"/.env", "/.git/config", "/wp-config.php", "/phpinfo"}
+	for _, p := range probePaths {
+		req := httptest.NewRequest(http.MethodGet, "http://app.local"+p, nil)
+		req.RemoteAddr = "203.0.113.91:12345"
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("expected 403 for probe %s, got %d", p, rec.Code)
+		}
+	}
+
+	// 3. Flood 5,050 unique paths from one IP under default config (LocalBurstLimit=200/5s).
+	for i := 1; i <= 5050; i++ {
+		req := httptest.NewRequest(http.MethodGet, fmt.Sprintf("http://app.local/canary-%05d", i), nil)
+		req.RemoteAddr = "198.51.100.10:12345"
+		handler.ServeHTTP(httptest.NewRecorder(), req)
+	}
+
+	// 4. Send a request from a second IP and wait for flush.
+	victimReq := httptest.NewRequest(http.MethodGet, "http://app.local/canary-victim", nil)
+	victimReq.RemoteAddr = "198.51.100.20:54321"
+	victimRec := httptest.NewRecorder()
+	handler.ServeHTTP(victimRec, victimReq)
+	if victimRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for victim request, got %d", victimRec.Code)
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		mu.Lock()
+		found := false
+		for _, batch := range received {
+			for _, ev := range batch.Events {
+				if ev.IP == "198.51.100.20" && ev.Path == "/canary-victim" {
+					found = true
+				}
+			}
+		}
+		mu.Unlock()
+		if found || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+
+	var (
+		totalDropped      uint64
+		foundVictim       bool
+		attackerTotal     int
+		attackerThrottled int
+		bannedBuckets     int
+		bannedTotal       int
+		probeBuckets      int
+		probeTotal        int
+	)
+	for _, batch := range received {
+		totalDropped += batch.DroppedLocal
+		for _, ev := range batch.Events {
+			switch ev.IP {
+			case "198.51.100.20":
+				if ev.Path == "/canary-victim" {
+					foundVictim = true
+				}
+			case "198.51.100.10":
+				attackerTotal += ev.Count
+				if ev.Blocked && ev.Status == http.StatusTooManyRequests && ev.RuleHint == "local_circuit_breaker" {
+					attackerThrottled += ev.Count
+				}
+			case "203.0.113.90":
+				bannedBuckets++
+				bannedTotal += ev.Count
+				if ev.Path != collapsedBlockedPath || !ev.Blocked || ev.Status != http.StatusForbidden {
+					t.Fatalf("unexpected banned event: %+v", ev)
+				}
+			case "203.0.113.91":
+				probeBuckets++
+				probeTotal += ev.Count
+				if ev.Path != collapsedProbePath || !ev.Blocked || ev.Status != http.StatusForbidden || ev.RuleHint != "bad_url_probe" {
+					t.Fatalf("unexpected probe event: %+v", ev)
+				}
+			}
+		}
+	}
+
+	if totalDropped != 0 {
+		t.Fatalf("expected DroppedLocal == 0, got %d", totalDropped)
+	}
+	if !foundVictim {
+		t.Fatalf("expected flushed EventBatch to contain {IP: 198.51.100.20, Path: /canary-victim}")
+	}
+	if attackerTotal != 5050 {
+		t.Fatalf("expected attacker total count == 5050, got %d", attackerTotal)
+	}
+	if attackerThrottled != 4850 {
+		t.Fatalf("expected attacker throttled count == 4850 (local_circuit_breaker), got %d", attackerThrottled)
+	}
+	if bannedBuckets != 1 || bannedTotal != 10 {
+		t.Fatalf("expected 1 collapsed banned bucket with count=10, got buckets=%d total=%d", bannedBuckets, bannedTotal)
+	}
+	if probeBuckets != 1 || probeTotal != len(probePaths) {
+		t.Fatalf("expected 1 collapsed probe bucket with count=%d, got buckets=%d total=%d", len(probePaths), probeBuckets, probeTotal)
+	}
+}
